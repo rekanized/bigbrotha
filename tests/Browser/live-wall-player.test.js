@@ -67,11 +67,42 @@ window.runLiveWallPlayerTests = async () => {
     assert(Date.now() - offscreen.lastVideoProgressAt < 1000, 'Returning to the viewport gives video time to present again');
     offscreen.close();
 
+    const distant = makePlayer();
+    distant.root.dataset.playerLifecycle = 'viewport';
+    distant.root.style.cssText = 'position:fixed;top:200vh;width:80px;height:60px';
+    document.body.append(distant.root);
+    let distantStarts = 0;
+    distant.connect = async () => { distantStarts++; };
+    distant.start();
+    try {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        assert(distantStarts === 0 && distant.suspendReasons.has('offscreen'), 'A distant tile waits for the viewport before opening a stream');
+        distant.root.style.top = '10px';
+        for (let i = 0; i < 100 && !distantStarts; i++) await new Promise(resolve => setTimeout(resolve, 10));
+        assert(distantStarts === 1, 'Scrolling a tile into view starts it once');
+        distant.setIntersecting(false);
+        assert(distant.offscreenSuspendTimeout !== null && !distant.suspendReasons.size, 'Scrolling away preserves the grace period for an existing stream');
+        distant.setFocusEligible(false);
+        distant.setFocusEligible(true);
+        await new Promise(resolve => setTimeout(resolve, 30));
+        assert(distantStarts === 1, 'Restoring the grid does not reopen a distant camera');
+        distant.setIntersecting(true);
+        await new Promise(resolve => setTimeout(resolve, 30));
+        assert(distantStarts === 2 && distant.offscreenSuspendTimeout === null, 'A returning tile reconnects and clears its pending suspension');
+    } finally {
+        distant.close();
+        distant.root.remove();
+    }
+
     const pending = makePlayer();
     pending.connectionStartedAt = Date.now() - 66000;
     pending.handleFailure = () => failures++;
     pending.checkHealth(Date.now());
     assert(failures === 3, 'Stuck signaling or script loading has a bounded startup deadline');
+    pending.root.dataset.playerLifecycle = 'viewport';
+    pending.isIntersecting = false;
+    pending.checkHealth(Date.now());
+    assert(failures === 4, 'Signaling still times out during offscreen audio recovery');
     pending.close();
 
     const stale = makePlayer();
@@ -115,6 +146,10 @@ window.runLiveWallPlayerTests = async () => {
     status.video.play = async () => { pausedPlays++; };
     status.handleTrack({ track: document.createElement('canvas').captureStream().getVideoTracks()[0] });
     assert(pausedPlays === 0 && status.root.querySelector('[data-role="stream-status"]').textContent === 'Paused', 'A delayed track cannot resume playback paused with native controls');
+    status.video.paused = false;
+    const lastProgress = status.lastVideoProgressAt;
+    status.handleTrack({ track: status.mediaStream.getVideoTracks()[0] });
+    assert(pausedPlays === 0 && status.lastVideoProgressAt === lastProgress, 'Repeated track events neither restart playback nor mask a video stall');
     status.close();
 
     const grid = document.createElement('div');
@@ -148,7 +183,19 @@ window.runLiveWallPlayerTests = async () => {
     let healthChecks = 0;
     external.connect = async () => { connects++; };
     external.checkHealth = () => { healthChecks++; };
-    external.start();
+    const setInterval = window.setInterval;
+    const clearInterval = window.clearInterval;
+    let watchdog;
+    let released = false;
+    window.setInterval = (callback, delay) => {
+        watchdog = setInterval(callback, delay);
+        return watchdog;
+    };
+    try {
+        external.start();
+    } finally {
+        window.setInterval = setInterval;
+    }
     await new Promise(resolve => setTimeout(resolve, 30));
     window.dispatchEvent(new Event('offline'));
     assert(external.suspendReasons.has('offline'), 'Manually managed modal player participates in offline suspension');
@@ -157,7 +204,16 @@ window.runLiveWallPlayerTests = async () => {
     assert(!external.suspendReasons.has('offline') && connects >= 2, 'Modal player reconnects after returning online');
     await new Promise(resolve => setTimeout(resolve, 5100));
     assert(healthChecks > 0, 'Shared health watchdog includes manually started modal players');
-    external.close();
+    window.clearInterval = id => {
+        if (id === watchdog) released = true;
+        clearInterval(id);
+    };
+    try {
+        external.close();
+    } finally {
+        window.clearInterval = clearInterval;
+    }
+    assert(released, 'Closing the last receiver stops the shared health timer');
     assert(!external.root.bigBrothaWhepPlayer, 'Closing the modal removes its registered receiver');
 
     const loader = makePlayer();
@@ -257,10 +313,43 @@ window.runLiveWallPlayerTests = async () => {
     audioPlayer.video.play = async () => { audioPlays++; };
     audioPlayer.handleAudioToggle();
     assert(!audioPlayer.video.muted && audioRoot.dataset.audioState === 'active', 'External players participate in shared audio selection');
+    assert(audioPlays === 1, 'Enabling audio can start playback before the first frame');
     const beforeVolume = audioPlays;
     audioPlayer.video.volume = 0.5;
     audioPlayer.handleNativeVolumeChange();
     assert(audioPlays === beforeVolume, 'Changing native volume does not resume a paused player');
+    audioPlayer.hasVideoTrack = audioPlayer.hasPresentedVideo = true;
+    audioPlayer.audioToggle.click();
+    assert(audioPlayer.video.paused && audioPlayer.video.muted, 'Muting a paused feed preserves the pause');
+    audioPlayer.audioToggle.click();
+    assert(!audioPlayer.video.muted && audioPlayer.audioToggle.getAttribute('aria-pressed') === 'true'
+        && audioPlays === beforeVolume, 'Enabling audio after a native pause selects sound without restarting video');
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.dataset.role = 'master-volume-slider';
+    document.body.append(slider);
+    const other = new window.BigBrothaWhepPlayer(audioRoot.cloneNode(true));
+    other.bootstrapUrl = '/session';
+    other.connect = async () => {};
+    other.start();
+    other.hasAudioTrack = other.hasStream = true;
+    other.video.play = async () => {};
+    const updates = new MutationObserver(() => {});
+    updates.observe(audioRoot, { childList: true, attributes: true, subtree: true });
+    slider.value = '35';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    assert(audioPlayer.video.volume === 0.35 && other.video.volume === 0.35 && !audioPlayer.video.muted && other.video.muted,
+        'The master slider updates both volumes without changing audio selection');
+    assert(!updates.takeRecords().length, 'Volume changes do not rewrite tile labels or live regions');
+    updates.disconnect();
+    slider.remove();
+    other.handleAudioToggle();
+    assert(audioPlayer.video.muted && !other.video.muted, 'Switching audio mutes the previous player');
+    other.setIntersecting(false);
+    assert(other.offscreenSuspendTimeout === null, 'A selected audio stream stays connected off screen');
+    other.refreshTrackState();
+    assert(other.video.muted && other.offscreenSuspendTimeout !== null, 'Loss of the selected audio track restores offscreen suspension');
+    other.close();
     audioPlayer.close();
 
     const ended = makePlayer();

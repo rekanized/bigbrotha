@@ -237,10 +237,6 @@
         return Math.min(1, Math.max(0, normalized));
     };
 
-    const syncAudioSelection = () => {
-        state.managedPlayers.forEach((player) => player.applyAudioSelection());
-    };
-
     const setActiveAudioPlayer = (player) => {
         if (state.activeAudioPlayer === player) {
             return;
@@ -248,17 +244,17 @@
 
         const previousPlayer = state.activeAudioPlayer;
         state.activeAudioPlayer = player;
-        syncAudioSelection();
-
-        if (previousPlayer) {
-            previousPlayer.setIntersecting(previousPlayer.isIntersecting);
-        }
+        previousPlayer?.applyAudioSelection();
+        player?.applyAudioSelection();
+        if (previousPlayer && !previousPlayer.isIntersecting) previousPlayer.setIntersecting(false);
     };
 
     const setMasterVolume = (value) => {
-        state.masterVolume = clampVolume(value);
+        const volume = clampVolume(value);
+        if (volume === state.masterVolume) return;
+        state.masterVolume = volume;
         updateMasterVolumeUi();
-        syncAudioSelection();
+        state.managedPlayers.forEach((player) => player.applyVolume());
     };
 
     const updateMasterVolumeUi = () => {
@@ -364,6 +360,12 @@
 
             this.closed = false;
             state.managedPlayers.add(this);
+            if (state.healthCheckInterval === null) {
+                state.healthCheckInterval = window.setInterval(() => {
+                    const now = Date.now();
+                    state.managedPlayers.forEach((player) => player.checkHealth(now));
+                }, 5000);
+            }
             this.root.bigBrothaWhepPlayer = this;
             this.clearRetryTimeout();
 
@@ -383,10 +385,6 @@
                 this.syncAudioUi();
             }
 
-            if (this.root.dataset.playerLifecycle === 'viewport' && state.intersectionObserver) {
-                state.intersectionObserver.observe(this.root);
-            }
-
             if (document.hidden) {
                 this.suspendReasons.add('document');
                 this.setMessage('Paused while the live wall is in the background.');
@@ -395,6 +393,15 @@
             if (!navigator.onLine) {
                 this.suspendReasons.add('offline');
                 this.setMessage('Paused while the browser is offline.');
+            }
+
+            // Wait for the first viewport report. A tall wall can otherwise
+            // open receivers for every camera before the operator scrolls.
+            if (this.root.dataset.playerLifecycle === 'viewport' && state.intersectionObserver) {
+                this.isIntersecting = false;
+                this.suspendReasons.add('offscreen');
+                state.intersectionObserver.observe(this.root);
+                return;
             }
 
             this.initialStartTimeout = window.setTimeout(() => {
@@ -524,12 +531,17 @@
             this.handleFailure(normalizedError, attempt);
         }
 
+        isPausedWithControls() {
+            return this.video.controls && this.video.paused && this.hasPresentedVideo;
+        }
+
         handleTrack(event) {
             if (this.closed || this.video === null) {
                 return;
             }
 
-            const preservePause = this.video.controls && this.video.paused && this.hasPresentedVideo;
+            const preservePause = this.isPausedWithControls();
+            const hadVideoTrack = this.hasVideoTrack;
             this.mergeIncomingTrack(event);
 
             if (this.video.srcObject !== this.mediaStream) {
@@ -538,7 +550,7 @@
 
             this.refreshTrackState();
 
-            if (this.hasVideoTrack) {
+            if (this.hasVideoTrack && !hadVideoTrack) {
                 this.lastVideoTime = this.video.currentTime;
                 this.lastVideoProgressAt = Date.now();
                 this.watchVideoFrames();
@@ -548,8 +560,9 @@
                 this.applyAudioSelection();
             }
 
-            // A delayed audio track must not undo a pause made with native controls.
-            if (preservePause) {
+            // The same stream may arrive in both track events. Do not issue
+            // another play request or undo a pause made with native controls.
+            if (preservePause || this.video.paused === false) {
                 return;
             }
 
@@ -571,6 +584,8 @@
             }
 
             setActiveAudioPlayer(this);
+            if (this.isPausedWithControls() || this.video.paused === false) return;
+
             this.tryPlay().catch(() => undefined);
         }
 
@@ -624,7 +639,7 @@
             this.hasAudioTrack = tracks.some((track) => track.kind === 'audio' && track.readyState === 'live');
 
             if (state.activeAudioPlayer === this && !this.hasAudioTrack) {
-                state.activeAudioPlayer = null;
+                setActiveAudioPlayer(null);
             }
 
             this.updateStatusMessage();
@@ -639,10 +654,15 @@
 
             if (this.video.defaultMuted !== !isActive) this.video.defaultMuted = !isActive;
             if (this.video.muted !== !isActive) this.video.muted = !isActive;
-            // Preserve the native volume slider while muted so unmuting remains audible.
-            if (this.video.volume !== state.masterVolume) this.video.volume = state.masterVolume;
-
+            this.applyVolume();
             this.syncAudioUi();
+        }
+
+        applyVolume() {
+            // Keep the native slider in sync without rewriting every tile's live region.
+            if (this.isAudioSelectable && this.video && this.video.volume !== state.masterVolume) {
+                this.video.volume = state.masterVolume;
+            }
         }
 
         syncAudioUi() {
@@ -736,6 +756,10 @@
         close() {
             this.closed = true;
             state.managedPlayers.delete(this);
+            if (!state.managedPlayers.size && state.healthCheckInterval !== null) {
+                window.clearInterval(state.healthCheckInterval);
+                state.healthCheckInterval = null;
+            }
             this.video?.removeEventListener?.('volumechange', this.handleNativeVolumeChange);
             this.video?.removeEventListener?.('pause', this.handlePlaybackState);
             this.video?.removeEventListener?.('playing', this.handlePlaybackState);
@@ -817,6 +841,13 @@
                 return;
             }
 
+            // The grace period is for an existing stream, not for opening a
+            // new one after a retry, focus change or background suspension.
+            if (!this.isIntersecting && state.activeAudioPlayer !== this) {
+                this.suspend('offscreen', 'Paused while this camera is off screen.');
+                return;
+            }
+
             const connection = this.connect();
             const attempt = this.connectionAttempt;
             connection.catch((error) => this.handleFailure(error, attempt));
@@ -834,7 +865,7 @@
 
                 if (state.activeAudioPlayer === this) {
                     state.activeAudioPlayer = null;
-                    syncAudioSelection();
+                    this.applyAudioSelection();
                 }
 
                 this.destroyConnection();
@@ -868,7 +899,7 @@
             }
         }
 
-        setIntersecting(isIntersecting) {
+        setIntersecting(isIntersecting, delayMs = 0) {
             if (isIntersecting && !this.isIntersecting) this.lastVideoProgressAt = Date.now();
             this.isIntersecting = isIntersecting;
 
@@ -878,12 +909,12 @@
             }
 
             if (isIntersecting) {
-                this.resume('offscreen');
+                this.resume('offscreen', delayMs);
 
                 return;
             }
 
-            if (state.activeAudioPlayer === this) {
+            if (state.activeAudioPlayer === this || this.suspendReasons.has('offscreen')) {
                 return;
             }
 
@@ -927,10 +958,6 @@
                 return;
             }
 
-            // Browsers may stop presenting frames outside the viewport while audio continues.
-            if (this.root.dataset.playerLifecycle === 'viewport' && !this.isIntersecting) return;
-            if (this.video.controls && this.video.paused && this.hasPresentedVideo) return;
-
             if (!this.hasVideoTrack) {
                 if (this.connectionStartedAt !== null && now - this.connectionStartedAt >= connectionTimeoutMs) {
                     this.handleFailure(new Error(`${this.label} timed out while starting its video stream.`));
@@ -938,6 +965,11 @@
 
                 return;
             }
+
+            // Offscreen presentation may be throttled, but signaling still
+            // needs a deadline when the selected audio reconnects off screen.
+            if (this.root.dataset.playerLifecycle === 'viewport' && !this.isIntersecting) return;
+            if (this.isPausedWithControls()) return;
 
             // The media clock can keep advancing with audio while video is frozen.
             // Prefer actual presented/decoded frames over HTMLMediaElement.currentTime.
@@ -1246,11 +1278,14 @@
         }
 
         state.intersectionObserver = new IntersectionObserver((entries) => {
+            let starts = 0;
             entries.forEach((entry) => {
                 const player = entry.target.bigBrothaWhepPlayer;
 
                 if (player instanceof BigBrothaWhepPlayer) {
-                    player.setIntersecting(entry.isIntersecting || entry.intersectionRatio > 0);
+                    const visible = entry.isIntersecting || entry.intersectionRatio > 0;
+                    const starting = visible && player.suspendReasons.has('offscreen');
+                    player.setIntersecting(visible, starting ? startDelayMs(starts++) : 0);
                 }
             });
         }, {
@@ -1316,12 +1351,6 @@
         });
         window.addEventListener('beforeunload', closePlayers);
 
-        state.healthCheckInterval = window.setInterval(() => {
-            const now = Date.now();
-            state.managedPlayers.forEach((player) => player.checkHealth(now));
-        }, 5000);
-
-        updateMasterVolumeUi();
         bootstrapPlayers();
     };
 

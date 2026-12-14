@@ -300,16 +300,37 @@
         }
         window.history.replaceState(window.history.state, '', url);
         document.querySelectorAll('[data-role="active-camera-input"]').forEach(input => { input.value = activeCameraId(scope); });
+        const jump = scope.querySelector('.recording-review__time-jump [name="focus_at"]');
+        if (jump && jump !== document.activeElement) {
+            jump.value = formatFocusLabel(currentFocusMs(scope), scope).slice(0, 19).replace(' ', 'T');
+        }
     };
 
-    const setPlaybackNotice = (scope, message = '', status = 'loading') => {
+    const bindCameraFilter = (scope) => {
+        const form = scope.closest('.recording-review')?.querySelector('.recording-review__filter-form');
+        if (!form) return;
+        const preservePosition = ({ formData }) => {
+            // Let the server choose the initial recording for a new date range.
+            if (['date_from', 'date_to'].some(name => formData.get(name) !== form.elements[name].defaultValue)) return;
+            formData.set('focus_at', new Date(currentFocusMs(scope)).toISOString());
+            formData.set('zoom', currentZoomScale(scope).toFixed(2));
+        };
+        form.addEventListener('formdata', preservePosition);
+        state.cleanupFns.push(() => form.removeEventListener('formdata', preservePosition));
+    };
+
+    const setPlaybackNotice = (scope, message = '', status = 'loading', direction = null) => {
         const notice = scope.querySelector('[data-role="playback-notice"]');
         if (!(notice instanceof HTMLElement)) return;
         notice.hidden = message === '';
         notice.dataset.state = status;
         setText(notice.querySelector('[data-role="playback-message"]'), message);
         const retry = notice.querySelector('[data-role="playback-retry"]');
-        if (retry) retry.hidden = status !== 'error';
+        if (retry) {
+            retry.hidden = status !== 'error';
+            retry.dataset.direction = direction || '';
+            setText(retry, direction ? 'Retry '+direction+' clip' : 'Retry playback');
+        }
     };
 
     const clipTimeLabel = (seconds) => {
@@ -404,7 +425,7 @@
             setPlaybackNotice(scope, 'No '+(direction === 'previous' ? 'earlier' : 'later')+' clip in this date range.', 'empty');
             return;
         }
-        selectFocus(scope, segment.startMs);
+        selectFocus(scope, segment.startMs, segment.id);
     };
 
     const updateZoomUi = (scope, zoomScale = currentZoomScale(scope)) => {
@@ -433,6 +454,7 @@
         scope.querySelectorAll('[data-role="zoom-reset"]').forEach((element) => {
             if (element instanceof HTMLButtonElement) {
                 element.disabled = Math.abs(normalizedZoomScale - minimumZoomScale(scope)) < 0.001;
+                element.setAttribute('aria-label', 'Reset timeline zoom to overview. Current zoom '+normalizedZoomScale.toFixed(2)+'x');
             }
         });
     };
@@ -1150,11 +1172,10 @@
 
         const normalizedTargetSourceUrl = normalizeMediaUrl(targetSourceUrl);
         const sourceNode = stageSourceNode(video);
+        // After clearing a gap, currentSrc can still name the last clip even
+        // though the player has no source. Compare the assigned URL instead.
         const normalizedCurrentSourceUrl = normalizeMediaUrl(
-            video.currentSrc
-            || (sourceNode instanceof HTMLSourceElement ? (sourceNode.getAttribute('src') || '') : '')
-            || video.getAttribute('src')
-            || '',
+            video.getAttribute('src') || sourceNode?.getAttribute('src') || '',
         );
 
         if (normalizedCurrentSourceUrl === normalizedTargetSourceUrl) {
@@ -1388,10 +1409,10 @@
         video.muted = usingCompanionAudio ? true : playerState.isMuted;
 
         if (usingCompanionAudio) {
-            if (Math.abs(video.volume) > 0.01) {
+            if (video.volume !== 0) {
                 video.volume = 0;
             }
-        } else if (Math.abs(video.volume - playerState.volume) > 0.01) {
+        } else if (video.volume !== playerState.volume) {
             video.volume = playerState.volume;
         }
 
@@ -1427,6 +1448,13 @@
             isPlaying: !playerState.isPlaying,
         });
         applyStageControllerStateToVideo(scope, stageVideo(scope));
+        if (playerState.isPlaying) {
+            const video = stageVideo(scope);
+            if (video?.dataset.recordingId && !stageSourceIsLoading(video)) {
+                updateLocalFocus(scope, focusMsForVideoPlayback(scope, video));
+                persistReviewInUrl(scope);
+            }
+        }
     };
 
     const toggleStageAudio = (scope) => {
@@ -1438,6 +1466,7 @@
 
         setStageControllerState(scope, {
             isMuted: !playerState.isMuted,
+            volume: playerState.volume || playerState.lastVolume || readStageInitialVolume(scope),
         });
         applyStageControllerStateToVideo(scope, stageVideo(scope));
     };
@@ -1568,7 +1597,7 @@
         }
     };
 
-    const updateFocusCursor = (scope, focusMs) => {
+    const updateFocusCursor = (scope, focusMs, label = formatFocusLabel(focusMs, scope)) => {
         if (!(scope instanceof HTMLElement)) {
             return;
         }
@@ -1579,17 +1608,15 @@
             if (element instanceof HTMLElement) {
                 element.style.top = `${topPercent}%`;
                 element.setAttribute('aria-valuenow', String(Math.round(focusMs)));
-                element.setAttribute('aria-valuetext', formatFocusLabel(focusMs, scope));
+                element.setAttribute('aria-valuetext', label);
             }
         });
     };
 
-    const updateFocusLabels = (scope, focusMs) => {
+    const updateFocusLabels = (scope, label) => {
         if (!(scope instanceof HTMLElement)) {
             return;
         }
-
-        const label = formatFocusLabel(focusMs, scope);
 
         scope.querySelectorAll('[data-role="focus-label"], [data-role="focus-label-rail"]').forEach((element) => {
             setText(element, label);
@@ -1903,6 +1930,53 @@
         return host instanceof HTMLElement ? String(host.dataset.activeSegmentId || '') : '';
     };
 
+    const revealActiveCamera = (list) => {
+        const active = list?.querySelector('[aria-pressed="true"]');
+        if (!active) return;
+        const bounds = list.getBoundingClientRect();
+        const tile = active.getBoundingClientRect();
+        if (tile.left < bounds.left || tile.right > bounds.right) {
+            list.scrollLeft += tile.left - bounds.left;
+        }
+    };
+
+    const bindCameraStrip = (scope) => {
+        const list = scope.querySelector('.recording-review-switcher__list');
+        const back = scope.querySelector('[data-role="cameras-back"]');
+        const forward = scope.querySelector('[data-role="cameras-forward"]');
+        if (!list || !back || !forward) return;
+        const update = () => {
+            const end = list.scrollWidth - list.clientWidth;
+            back.parentElement.hidden = end <= 1;
+            back.disabled = list.scrollLeft <= 1;
+            forward.disabled = list.scrollLeft >= end - 1;
+        };
+        const resize = () => {
+            revealActiveCamera(list);
+            update();
+        };
+        const scroll = (event) => {
+            const first = list.firstElementChild;
+            if (!first?.nextElementSibling) return;
+            const step = first.nextElementSibling.offsetLeft - first.offsetLeft;
+            if (step <= 0) return;
+            const count = Math.max(1, Math.floor(list.clientWidth / step));
+            list.scrollLeft += (event.currentTarget === back ? -1 : 1) * count * step;
+        };
+        const observer = window.ResizeObserver && new ResizeObserver(resize);
+        if (observer) observer.observe(list);
+        else resize();
+        list.addEventListener('scroll', update);
+        back.addEventListener('click', scroll);
+        forward.addEventListener('click', scroll);
+        state.cleanupFns.push(() => {
+            observer?.disconnect();
+            list.removeEventListener('scroll', update);
+            back.removeEventListener('click', scroll);
+            forward.removeEventListener('click', scroll);
+        });
+    };
+
     const updateCameraSwitchUi = (scope) => {
         if (!(scope instanceof HTMLElement)) {
             return;
@@ -1992,6 +2066,7 @@
 
         if (nextCameraId === activeCameraId(scope)) {
             updateCameraSwitchUi(scope);
+            revealActiveCamera(button.parentElement);
 
             return;
         }
@@ -2008,6 +2083,9 @@
 
         const viewport = railViewport(scope);
         if (viewport) viewport.setAttribute('aria-label', 'Scrollable recording timeline for '+host.dataset.cameraName);
+        scope.querySelectorAll('.recording-review-focus__volume, [data-role="audio-volume-slider"]').forEach(element => {
+            element.setAttribute('aria-label', 'Playback volume for '+host.dataset.cameraName);
+        });
         resetStagePrewarm();
         hideScrubPreview(scope);
         resetRailBootstrapPayload(scope);
@@ -2015,6 +2093,7 @@
         setRailStatus(scope, 'ready');
         readRailBootstrapData(scope);
         updateCameraSwitchUi(scope);
+        revealActiveCamera(button.parentElement);
         renderRailWindow(scope);
         void syncStageSegmentToFocus(scope, currentFocusMs(scope), {
             fetchIfMissing: true,
@@ -2907,7 +2986,7 @@
             })
             .catch((error) => {
                 if (error?.name !== 'AbortError' && root() === scope && requestId === state.stageSegmentRequestId) {
-                    setPlaybackNotice(scope, 'Could not load this recording. Check your connection and retry.', 'error');
+                    setPlaybackNotice(scope, 'Could not load this recording. Check your connection and retry.', 'error', direction);
                 }
                 return undefined;
             })
@@ -3819,7 +3898,7 @@
         preview.dataset.requestId = requestId;
 
         setText(camera, segment.dataset.cameraName || 'Camera');
-        updateFocusLabels(scope, focusMs);
+        updateFocusLabels(scope, formatFocusLabel(focusMs, scope));
 
         const renderLoadedSprite = () => {
             const latestPreview = scope.querySelector('[data-role="scrub-preview"]');
@@ -3906,9 +3985,10 @@
 
         scope.dataset.focusMs = String(Math.round(focusMs));
 
-        updateFocusCursor(scope, focusMs);
-        updateFocusLabels(scope, focusMs);
-        setText(scope.querySelector('[data-role="rail-focus-time"]'), formatFocusLabel(focusMs, scope).slice(11, 19));
+        const label = formatFocusLabel(focusMs, scope);
+        updateFocusCursor(scope, focusMs, label);
+        updateFocusLabels(scope, label);
+        setText(scope.querySelector('[data-role="rail-focus-time"]'), label.slice(11, 19));
         updateClipProgress(scope);
     };
 
@@ -4182,6 +4262,24 @@
         };
     };
 
+    const railButtonFor = (target) => target.closest('[data-role="rail-tick"], [data-role="rail-segment"], [data-role="rail-thumbnail"]');
+
+    const activateRailButton = (scope, button) => {
+        const nextFocus = clamp(readNumber(button, 'focusMs', currentFocusMs(scope)), timelineStartMs(scope), timelineMaximumFocusMs(scope));
+        updateLocalFocus(scope, nextFocus);
+        hideScrubPreview(scope);
+        void syncStageSegmentToFocus(scope, nextFocus, {
+            fetchIfMissing: true,
+            segmentId: button.dataset.recordingId,
+        });
+        commitFocus(scope, nextFocus);
+    };
+
+    // The viewport captures the pointer for scrubbing, so a mouse click may
+    // never reach the button beneath it. Allow a little movement during a click.
+    const isRailButtonClick = (event) => state.drag.button && !state.drag.moved
+        && Math.abs(event.clientY - state.drag.startY) < 4;
+
     const handlePointerDown = (event) => {
         if (event.target instanceof Element && event.target.closest('[data-role="detection-marker"], [data-role="detection-panel"]')) return;
         if ('button' in event && event.button !== 0) {
@@ -4230,6 +4328,8 @@
         const nextFocus = focusFromPointer(scope, event.clientY);
 
         state.drag = {
+            button: railButtonFor(event.target),
+            startY: event.clientY,
             anchorOffsetY,
             currentOffsetY: anchorOffsetY,
             moved: false,
@@ -4245,7 +4345,7 @@
             }
         }
 
-        if (nextFocus !== null) {
+        if (!state.drag.button && nextFocus !== null) {
             updateLocalFocus(scope, nextFocus);
             showScrubPreview(scope, segmentForFocus(scope, nextFocus), nextFocus);
         }
@@ -4258,7 +4358,7 @@
             return;
         }
 
-        if (!state.drag) {
+        if (!state.drag || isRailButtonClick(event)) {
             return;
         }
 
@@ -4321,6 +4421,13 @@
         delete viewport.dataset.dragging;
 
         state.lastDragEndedAt = Date.now();
+
+        if (isRailButtonClick(event)) {
+            const button = state.drag.button;
+            state.drag = null;
+            activateRailButton(scope, button);
+            return;
+        }
 
         const releaseOffsetY = viewportOffsetFromClientY(viewport, event.clientY)
             ?? state.drag.currentOffsetY
@@ -4393,10 +4500,12 @@
         }
 
         const nextVolume = clampVolume(Number(target.value) / 100);
+        const previous = ensureStageControllerState(scope);
 
         setStageControllerState(scope, {
             volume: nextVolume,
-            isMuted: nextVolume <= 0 ? true : false,
+            lastVolume: nextVolume || previous.volume || previous.lastVolume,
+            isMuted: nextVolume === 0,
         });
         applyStageControllerStateToVideo(scope, stageVideo(scope));
     };
@@ -4409,6 +4518,10 @@
         }
 
         const action = event.target.closest('button[data-role]')?.dataset.role;
+        if (action === 'exit-fullscreen' && document.fullscreenElement === stageRoot(scope)) {
+            void document.exitFullscreen();
+            return;
+        }
         if (action === 'detection-marker') {
             event.preventDefault();
             const trigger = event.target.closest('button');
@@ -4444,7 +4557,12 @@
             event.preventDefault();
             if (action === 'center-focus') {
                 centerViewportOnFocus(scope, currentFocusMs(scope));
-                scope.querySelector('[data-role="focus-cursor"]')?.focus({ preventScroll: true });
+                const cursor = scope.querySelector('[data-role="focus-cursor"]');
+                cursor?.focus({ preventScroll: true });
+                const bounds = cursor?.getBoundingClientRect();
+                if (bounds && (bounds.bottom > window.innerHeight || bounds.top < 0)) {
+                    cursor.scrollIntoView({ block: 'center', inline: 'nearest' });
+                }
             } else if (action === 'previous-clip' || action === 'next-clip') {
                 void navigateClip(scope, action === 'previous-clip' ? 'previous' : 'next');
             } else if (action === 'seek-back' || action === 'seek-forward') {
@@ -4452,6 +4570,11 @@
             } else if (action === 'rail-retry') {
                 requestRailWindow(scope);
             } else if (action === 'playback-retry') {
+                const direction = event.target.closest('button').dataset.direction;
+                if (direction) {
+                    void navigateClip(scope, direction);
+                    return;
+                }
                 const video = stageVideo(scope);
                 if (video?.dataset.recordingId && stageDirectStreamUrl(video)) {
                     setPlaybackNotice(scope, 'Loading recording…');
@@ -4459,18 +4582,15 @@
                     loadStageVideoSource(scope, video, stageDirectStreamUrl(video), { resumeAt: video.currentTime, shouldPlay: true });
                 } else selectFocus(scope, currentFocusMs(scope));
             } else {
-                const viewer = scope.querySelector('.recording-review-focus__viewer');
+                const stage = stageRoot(scope);
                 const video = stageVideo(scope);
-                if (viewer?.requestFullscreen) {
-                    viewer.requestFullscreen().catch(() => setPlaybackNotice(scope, 'Full screen is unavailable in this browser.', 'info'));
+                if (document.fullscreenEnabled && stage?.requestFullscreen) {
+                    stage.requestFullscreen().catch(() => setPlaybackNotice(scope, 'Full screen is unavailable in this browser.', 'info'));
                 } else if (video?.webkitEnterFullscreen) video.webkitEnterFullscreen();
             }
             return;
         }
 
-        const tick = event.target.closest('[data-role="rail-tick"]');
-        const segment = event.target.closest('[data-role="rail-segment"]');
-        const thumbnail = event.target.closest('[data-role="rail-thumbnail"]');
         const playbackToggle = event.target.closest('[data-role="playback-toggle"]');
         const audioToggle = event.target.closest('[data-role="audio-toggle"]');
         const cameraSwitch = event.target.closest('[data-role="camera-switch"]');
@@ -4519,13 +4639,7 @@
             return;
         }
 
-        const focusTarget = tick instanceof HTMLElement
-            ? tick
-            : segment instanceof HTMLElement
-                ? segment
-                : thumbnail instanceof HTMLElement
-                    ? thumbnail
-                    : null;
+        const focusTarget = railButtonFor(event.target);
 
         if (focusTarget instanceof HTMLElement) {
             if (shouldSuppressFocusInteraction()) {
@@ -4535,14 +4649,7 @@
                 return;
             }
 
-            const nextFocus = readNumber(focusTarget, 'focusMs', currentFocusMs(scope));
-
-            updateLocalFocus(scope, nextFocus);
-            hideScrubPreview(scope);
-            void syncStageSegmentToFocus(scope, nextFocus, {
-                fetchIfMissing: true,
-            });
-            commitFocus(scope, nextFocus);
+            activateRailButton(scope, focusTarget);
             event.preventDefault();
         }
     };
@@ -4622,6 +4729,8 @@
         updateLocalFocus(scope, currentFocusMs(scope));
         const fullscreen = scope.querySelector('[data-role="fullscreen"]');
         if (fullscreen) fullscreen.hidden = !document.fullscreenEnabled && !stageVideo(scope)?.webkitEnterFullscreen;
+        bindCameraStrip(scope);
+        bindCameraFilter(scope);
         bindRailViewport(scope);
         applyTimelineScale(scope);
         centerViewportOnFocus(scope, currentFocusMs(scope));

@@ -21,14 +21,19 @@ window.runLiveWallPtzTests = async () => {
     let commandResponse = { message: 'Movement sent.' };
     let commandStatus = 200;
     let deferredMove;
+    let probes = 0;
     const commands = [];
     window.fetch = async (url, options) => {
         assert(options.credentials === 'same-origin', 'PTZ requests keep session credentials');
-        if (options.method !== 'POST') return new Response(JSON.stringify(capabilities), { status: 200 });
+        if (options.method !== 'POST') {
+            probes++;
+            return new Response(JSON.stringify(capabilities), { status: 200 });
+        }
         assert('X-CSRF-TOKEN' in options.headers, 'Movement requests carry a CSRF header');
         const command = JSON.parse(options.body).command;
         commands.push(command);
         if (command === 'left' && deferredMove) await deferredMove.promise;
+        if (command === 'stop') return new Response(JSON.stringify({ message: 'Camera stopped.' }));
         return new Response(JSON.stringify(commandResponse), { status: commandStatus });
     };
     const tick = () => new Promise(resolve => window.setTimeout(resolve, 0));
@@ -40,6 +45,9 @@ window.runLiveWallPtzTests = async () => {
     try {
         await window.BigBrothaLiveWallPtz.bootstrap();
         assert(toggle.hidden, 'Unsupported cameras keep their PTZ button hidden');
+        document.dispatchEvent(new Event('livewire:navigated'));
+        await tick();
+        assert(probes === 1, 'Duplicate navigation events do not repeat capability checks on the same wall');
         capabilities = { supported: true, pan_tilt: true, zoom: false };
         await window.BigBrothaLiveWallPtz.bootstrap();
         assert(!toggle.hidden, 'Supported cameras reveal the PTZ button');
@@ -63,6 +71,7 @@ window.runLiveWallPtzTests = async () => {
         deferredMove = null;
         resolveMove();
         await new Promise(resolve => window.setTimeout(resolve, 1100));
+        assert(fixture.querySelector('[data-ptz-status]').textContent === 'Camera stopped.', 'An older movement response cannot overwrite the Stop result');
         assert(!fixture.querySelector('[data-ptz-command="left"]').disabled, 'Movement controls recover after the bounded movement interval');
         capabilities = { supported: true, pan_tilt: false, zoom: true };
         await window.BigBrothaLiveWallPtz.bootstrap();

@@ -187,9 +187,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path in {
             "/public/js/live-wall-player.js",
+            "/public/js/live-wall-ptz.js",
             "/public/js/vendor/mediamtx-reader.js",
             "/tests/Browser/live-wall-player.html",
             "/tests/Browser/live-wall-player.test.js",
+            "/tests/Browser/live-wall-ptz.test.js",
             "/tests/Browser/mediamtx-reader.test.js",
         }:
             p = ROOT / self.path.lstrip("/")

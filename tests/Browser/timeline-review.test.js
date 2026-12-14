@@ -40,7 +40,11 @@ window.runTimelineReviewTests = async () => {
         Object.defineProperty(proto, 'readyState', { get: () => 4 });
         Object.defineProperty(proto, 'currentTime', { get() { return this.fixtureTime || 0; }, set(value) { if (this.fixtureTime !== value) { this.fixtureTime = value; win.setTimeout(() => this.dispatchEvent(new win.Event('seeked')), 0); } } });
         Object.defineProperty(proto, 'paused', { get() { return this.fixturePaused !== false; } });
-        Object.defineProperty(proto, 'currentSrc', { get() { return this.querySelector('source')?.src || this.getAttribute('src') || ''; } });
+        Object.defineProperty(proto, 'currentSrc', { get() {
+            const assigned = this.querySelector('source')?.getAttribute('src') || this.getAttribute('src');
+            if (assigned) this.lastSource = new URL(assigned, doc.baseURI).href;
+            return this.lastSource || '';
+        } });
         proto.play = function () { const changed = this.paused; this.fixturePaused = false; if (changed) win.setTimeout(() => this.dispatchEvent(new win.Event('play')), 0); return Promise.resolve(); };
         proto.pause = function () { const changed = !this.paused; this.fixturePaused = true; if (changed) win.setTimeout(() => this.dispatchEvent(new win.Event('pause')), 0); };
         proto.load = function () { if (deferMedia) return; win.setTimeout(() => { this.dispatchEvent(new win.Event('loadeddata')); this.dispatchEvent(new win.Event('canplay')); }, 0); };
@@ -49,14 +53,18 @@ window.runTimelineReviewTests = async () => {
         Object.assign(root.dataset, { dayStartMs: start, dayEndMs: start + 86400000, focusMs: first.startMs, activeCameraId: '1' });
         const rail = root.querySelector('[data-role=timeline-rail]');
         Object.assign(rail.dataset, { cameraId: '1', initialWindowStartMs: start, initialWindowEndMs: start + 86400000, railUrl: '/fixture/rail', stageUrl: '/fixture/stage', activeSegmentId: '101' });
-        rail.querySelector('[data-role=rail-segments-json]').textContent = JSON.stringify([first, later]);
+        const overlapping = segment(103, 1, 7199000);
+        rail.querySelector('[data-role=rail-segments-json]').textContent = JSON.stringify([first, overlapping, later]);
         rail.querySelector('[data-role=rail-ticks-json]').textContent = '[]';
         rail.querySelector('[data-role=rail-viewport]').style.height = '400px';
         const cameraList = root.querySelector('.recording-review-switcher__list');
         const template = cameraList.querySelector('button').cloneNode(true);
+        cameraList.style.cssText = 'display:flex;overflow:auto;width:240px';
         cameraList.replaceChildren();
-        for (const id of [1, 2, 3]) {
+        for (const id of [2, 3, 1]) {
             const button = template.cloneNode(true);
+            button.style.flex = '0 0 220px';
+            button.setAttribute('aria-pressed', String(id === 1));
             Object.assign(button.dataset, { cameraId: id, cameraName: 'Camera '+id, railUrl: '/fixture/rail', stageUrl: '/fixture/stage' });
             cameraList.append(button);
         }
@@ -64,7 +72,11 @@ window.runTimelineReviewTests = async () => {
         Object.assign(video.dataset, { recordingId: first.id, startMs: first.startMs, endMs: first.endMs, directStreamUrl: first.streamUrl });
         video.querySelector('source').src = first.streamUrl;
         video.volume = .7;
-        doc.body.append(root);
+        const page = doc.createElement('div');
+        page.className = 'recording-review';
+        const filters = doc.importNode(document.querySelector('.recording-review__filter-form'), true);
+        page.append(filters, root);
+        doc.body.append(page);
         win.fetch = async url => {
             const request = new URL(url);
             if (request.pathname.endsWith('/rail')) {
@@ -87,6 +99,17 @@ window.runTimelineReviewTests = async () => {
         const cursor = root.querySelector('[data-role=focus-cursor]');
         const key = (value, shiftKey = false) => cursor.dispatchEvent(new win.KeyboardEvent('keydown', { key: value, shiftKey, bubbles: true, cancelable: true }));
         assert(video.volume === .7, 'Initial volume is preserved');
+        assert(cameraList.scrollLeft > 0 && root.querySelector('[data-role=cameras-forward]').disabled, 'The active camera is revealed on initial load');
+        const end = cameraList.scrollLeft;
+        click('cameras-back');
+        await tick();
+        assert(cameraList.scrollLeft < end && root.dataset.activeCameraId === '1', 'Browsing the camera strip preserves the selection');
+        click('cameras-forward');
+        await tick();
+        assert(cameraList.scrollLeft === end, 'The forward control reaches the final camera');
+        cameraList.style.width = '900px';
+        await tick();
+        assert(root.querySelector('[data-role=cameras-back]').parentElement.hidden, 'The strip hides navigation when all cameras fit');
         win.BigBrothaRecordingReviewModule.bootstrap();
         doc.dispatchEvent(new win.Event('livewire:navigated'));
         assert(video.volume === .7, 'Repeated initialization preserves volume');
@@ -94,6 +117,18 @@ window.runTimelineReviewTests = async () => {
         click('playback-toggle');
         await tick();
         assert(video.paused, 'Pause control pauses the video');
+        const volume = root.querySelector('[data-role=audio-volume-slider]');
+        volume.value = '0';
+        volume.dispatchEvent(new win.Event('input', { bubbles: true }));
+        assert(video.muted && video.volume === 0, 'Zero volume mutes playback');
+        click('audio-toggle');
+        assert(!video.muted && video.volume === .7 && volume.value === '70', 'Unmute restores the previous volume');
+        for (const percent of [0, 1, 2, 70]) {
+            volume.value = String(percent);
+            volume.dispatchEvent(new win.Event('input', { bubbles: true }));
+            assert(video.volume === percent / 100, 'Volume slider applies '+percent+' percent exactly');
+        }
+        click('audio-toggle');
         const clipSeek = root.querySelector('[data-role=clip-seek]');
         const inputClipTime = seconds => {
             clipSeek.value = String(seconds);
@@ -127,6 +162,7 @@ window.runTimelineReviewTests = async () => {
         await tick();
         click('seek-forward');
         assert(focus() === first.startMs + 10000, 'Forward control moves exactly ten seconds');
+        assert(root.querySelector('[name=focus_at]').value === root.querySelector('[data-role=focus-label]').textContent.slice(0, 19).replace(' ', 'T'), 'Go to time follows committed seeks in the display timezone');
         assert(new URL(win.location.href).searchParams.get('active_camera_id') === '1', 'URL preserves active camera');
         assert(new URL(win.location.href).searchParams.has('focus_at'), 'URL preserves selected time');
         click('seek-back');
@@ -138,14 +174,52 @@ window.runTimelineReviewTests = async () => {
         assert(clipSeek.disabled, 'An empty time disables the clip playline');
         video.dispatchEvent(new win.Event('error'));
         assert(notice().hidden, 'Clearing a clip does not produce a false playback error');
+        assert(video.currentSrc.endsWith(first.streamUrl) && !video.querySelector('source').hasAttribute('src'), 'Gap reproduces a stale browser currentSrc');
         click('previous-clip');
         await tick();
         assert(video.dataset.recordingId === '101', 'Previous clip works across a gap');
+        assert(video.querySelector('source').src.endsWith(first.streamUrl), 'Returning from a gap restores the actual media source');
+        failStage = true;
         click('next-clip');
         await tick();
-        assert(video.dataset.recordingId === '102', 'Next clip works across a gap');
+        assert(notice().dataset.state === 'error' && video.dataset.recordingId === '101', 'Failed clip navigation leaves the current video intact');
+        failStage = false;
+        click('playback-retry');
+        await tick();
+        assert(video.dataset.recordingId === '102' && video.paused, 'Retry selects the requested next clip even when another recording overlaps');
+        const selectClip = id => root.querySelector('[data-role=rail-segment][data-recording-id="'+id+'"]').click();
+        selectClip(103);
+        await tick();
+        assert(video.dataset.recordingId === '103', 'Rail selection reaches the earlier overlapping clip');
+        selectClip(102);
+        await tick();
+        assert(video.dataset.recordingId === '102', 'Rail selection reaches the later overlapping clip');
+        const railViewport = rail.querySelector('[data-role=rail-viewport]');
+        const bounds = railViewport.getBoundingClientRect();
+        const pointer = (element, type, y) => element.dispatchEvent(new win.PointerEvent(type, {
+            bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 7,
+            clientX: bounds.left + 20, clientY: bounds.top + y,
+        }));
+        const clipButton = root.querySelector('[data-role=rail-segment][data-recording-id="103"]');
+        pointer(clipButton, 'pointerdown', 80);
+        pointer(railViewport, 'pointermove', 81);
+        pointer(railViewport, 'pointerup', 81);
+        await tick();
+        assert(video.dataset.recordingId === '103' && focus() === overlapping.startMs, 'A captured mouse click selects the button time despite slight movement');
+        pointer(clipButton, 'pointerdown', 80);
+        pointer(railViewport, 'pointermove', 160);
+        pointer(railViewport, 'pointerup', 160);
+        await tick();
+        assert(focus() !== overlapping.startMs && !railViewport.dataset.dragging, 'Dragging from a button still scrubs by position');
+        await tick();
+        selectClip(102);
+        await tick();
         click('zoom-in');
         assert(+root.dataset.zoomScale > 1, 'Zoom increases scale');
+        const selection = new win.FormData(filters);
+        assert(Date.parse(selection.get('focus_at')) === focus() && +selection.get('zoom') > 1, 'Changing camera filters preserves time and zoom');
+        filters.elements.date_from.value = '';
+        assert(!new win.FormData(filters).has('focus_at'), 'Changing dates leaves the initial time to the server');
         click('zoom-reset');
         assert(+root.dataset.zoomScale === 1, 'Reset restores scale');
         click('center-focus');
@@ -187,6 +261,7 @@ window.runTimelineReviewTests = async () => {
         await tick();
         assert(root.dataset.activeCameraId === '1' && video.dataset.recordingId === '101', 'Late responses cannot replace the selected camera or clip');
         assert(rail.querySelector('[data-role=rail-viewport]').getAttribute('aria-label').includes('Camera 1'), 'Timeline accessible name follows camera switching');
+        assert(volume.getAttribute('aria-label') === 'Playback volume for Camera 1', 'Volume accessible name follows camera switching');
         failRail = true;
         root.querySelector('[data-camera-id="3"][data-role=camera-switch]').click();
         await tick(); await tick();

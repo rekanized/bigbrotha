@@ -333,6 +333,7 @@ body.page-recording-review .recording-review-switcher__list {
     gap: 10px;
     padding: 3px 3px 8px;
     scroll-snap-type: x proximity;
+    scroll-padding-inline: 3px;
 }
 
 body.page-recording-review .recording-review-switcher__camera {
@@ -390,10 +391,6 @@ body.page-recording-review .recording-review-focus__rail-zoom-button--reset {
     justify-content: center;
     letter-spacing: 0;
     gap: 4px;
-}
-
-body.page-recording-review .recording-review-focus__rail-zoom-button--reset > span {
-    display: none;
 }
 
 body.page-recording-review [data-role='visible-range-label'] {
@@ -519,7 +516,90 @@ body.page-recording-review .recording-review__mobile-link {
     scroll-margin-top: 0;
 }
 
+body.page-recording-review .recording-review__short-link,
+body.page-recording-review .recording-review__exit {
+    display: none;
+}
+
+body.page-recording-review .recording-review-focus__stage:fullscreen {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr) auto auto auto;
+    gap: 6px;
+    background: #000;
+    border: 0;
+    border-radius: 0;
+    padding: 6px;
+    overflow: auto;
+}
+
+body.page-recording-review :fullscreen .recording-review-focus__overlay,
+body.page-recording-review :fullscreen .recording-review-focus__actions > .button {
+    display: none;
+}
+
+body.page-recording-review :fullscreen .recording-review-focus__viewer {
+    grid-area: 1 / 1 / 2 / -1;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    aspect-ratio: auto;
+}
+
+body.page-recording-review :fullscreen .recording-review__playback-notice {
+    grid-area: 2 / 1 / 3 / -1;
+}
+
+body.page-recording-review :fullscreen .recording-review__transport {
+    grid-area: 3 / 1 / 4 / -1;
+}
+
+body.page-recording-review :fullscreen .recording-review-focus__actions {
+    grid-area: 4 / 1;
+}
+
+body.page-recording-review :fullscreen .recording-review__exit {
+    grid-area: 4 / 2;
+    display: inline-flex;
+    width: auto;
+    align-self: center;
+}
+
+body.page-recording-review .recording-review-switcher__header {
+    display: flex;
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+
+.recording-review-switcher__navigation:not([hidden]) {
+    display: flex;
+    gap: 6px;
+}
+
+body.page-recording-review .recording-review-switcher__navigation .button {
+    padding: 0;
+    width: 44px;
+    height: 44px;
+    font-size: 1.25rem;
+}
+
+body.page-recording-review .recording-review-switcher__camera.is-active {
+    border-color: var(--primary, #4f46e5);
+    box-shadow: inset 0 0 0 1px var(--primary, #4f46e5);
+}
+
 @media (max-width: 1000px) {
+    body.page-recording-review .recording-review__hero {
+        flex-direction: row;
+        justify-content: space-between;
+    }
+
+    body.page-recording-review .recording-review-focus__actions > .button {
+        width: auto;
+    }
+
     body.page-recording-review .recording-review {
         padding: 12px;
         gap: 12px;
@@ -566,6 +646,7 @@ body.page-recording-review .recording-review__mobile-link {
     body.page-recording-review .recording-review__hero > .button {
         font-size: .8rem;
         width: auto;
+        padding: 6px 8px;
     }
 
     .recording-review__filter-hint {
@@ -586,7 +667,23 @@ body.page-recording-review .recording-review__mobile-link {
         padding: 10px;
     }
 
-    body.page-recording-review .recording-review__hero > .button {
+    body.page-recording-review .recording-review__hero > .button span:first-child {
+        display: none;
+    }
+
+    body.page-recording-review .recording-review__short-link {
+        display: inline;
+    }
+
+    body.page-recording-review .recording-review {
+        padding: 4px;
+    }
+
+    body.page-recording-review .recording-review__title {
+        font-size: clamp(1.1rem, 5.2vw, 1.5rem);
+    }
+
+    body.page-recording-review .recording-review-switcher__header p {
         display: none;
     }
 
@@ -608,7 +705,7 @@ body.page-recording-review .recording-review__mobile-link {
     }
 
     .recording-review__transport {
-        grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 1fr);
+        grid-template-columns: minmax(max-content, 1fr) auto auto minmax(max-content, 1fr);
         gap: 6px;
     }
 
@@ -648,6 +745,39 @@ body.page-recording-review .recording-review__mobile-link {
         font-size: .75rem;
     }
 
+}
+
+@media (max-width: 440px) {
+    .recording-review__filter-dates {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    body.page-recording-review :fullscreen .recording-review-focus__volume {
+        flex-basis: 100px;
+    }
+
+    body.page-recording-review :fullscreen .recording-review__exit {
+        padding: 6px;
+        font-size: .75rem;
+    }
+}
+
+@media (max-height: 500px) and (max-width: 1000px) {
+    body.page-recording-review .recording-review {
+        padding: 0;
+        gap: 6px;
+    }
+
+    body.page-recording-review .recording-review-focus__identity {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px 12px;
+    }
+
+    body.page-recording-review .recording-review-focus__overlay-badges {
+        display: none;
+    }
 }
 
 /* A persistent, native clip scrubber remains usable in fullscreen and on touch. */
@@ -760,12 +890,14 @@ body.page-recording-review .recording-review-focus__rail-cursor::after {
     font-size: 18px;
 }
 
-body.page-recording-review .recording-review-focus__rail-zoom-button--reset > span {
+body.page-recording-review .recording-review-focus__rail-zoom-button--reset:disabled > span,
+body.page-recording-review .recording-review-focus__rail-zoom-button--reset:enabled [data-role='zoom-label'] {
     display: inline;
     font-size: .75rem;
 }
 
-body.page-recording-review .recording-review-focus__rail-zoom-button--reset [data-role='zoom-label'] {
+body.page-recording-review .recording-review-focus__rail-zoom-button--reset:enabled > span,
+body.page-recording-review .recording-review-focus__rail-zoom-button--reset:disabled [data-role='zoom-label'] {
     display: none;
 }
 

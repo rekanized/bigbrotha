@@ -35,7 +35,6 @@
     </div>
     <div class="recording-review-focus__viewer">
         <div class="recording-review-tile__empty recording-review-focus__empty" data-role="empty" @if ($segment) hidden @endif>
-            <span class="recording-review-tile__eyebrow" data-role="camera-label">{{ $cameraName }}</span>
             <strong>No recorded segment at the selected time.</strong>
             <p data-role="empty-copy">{{ $fallbackLatest }}</p>
         </div>
@@ -143,4 +142,5 @@
         <button class="button button--soft" type="button" data-role="fullscreen">Full screen</button>
         <a class="button button--soft" data-role="download-link" href="{{ $segment['downloadUrl'] ?? '#' }}" @if (empty($segment['downloadUrl'])) hidden @endif>Download file</a>
     </div>
+    <button class="button button--soft recording-review__exit" type="button" data-role="exit-fullscreen">Exit full screen</button>
 </div>

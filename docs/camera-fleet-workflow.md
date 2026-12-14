@@ -88,6 +88,15 @@ Open **Wall Tiles** to create or select a named wall, arrange its tiles, and ass
 cameras. Open **Live Wall** to watch the layout. Camera focus mode expands one feed;
 Escape restores the grid. Audio and wall-switching controls remain in the wall dock.
 
+On a scrolling wall, cameras start as their tiles approach the screen. A tile
+that moves out of view stays connected for 30 seconds so you can scroll back.
+The camera you are listening to stays connected while you scroll. A new tile
+may take a moment to show its first frame, especially when you scroll quickly.
+This only affects viewing. Camera recording policies continue independently.
+
+In the single-camera player, you can change the audio selection while paused.
+Press Play to resume with that selection.
+
 A successful HTTP connection does not establish WebRTC media reachability.
 Browsers also need the configured ICE TCP/UDP port, and the relay must reach the
 camera. See [deployment constraints](known-issues-and-constraints.md).

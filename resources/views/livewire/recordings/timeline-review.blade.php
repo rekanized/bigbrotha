@@ -4,7 +4,7 @@
             <h1 class="recording-review__title">Timeline Review</h1>
             <p>Find a moment. Compare cameras. Review the recording.</p>
         </div>
-        <a class="button button--soft" href="{{ route('recordings.index') }}" wire:navigate>Back to recordings</a>
+        <a class="button button--soft" href="{{ route('recordings.index') }}" wire:navigate><span>Back to recordings</span><span class="recording-review__short-link">Recordings</span></a>
     </header>
 
     @include('livewire.recordings.timeline-filters')
@@ -68,17 +68,26 @@
                                 <h2>Cameras <span class="recording-review__count">{{ count($reviewTiles) }}</span></h2>
                                 <p>Switch cameras to compare the same moment.</p>
                             </div>
+                            <div class="recording-review-switcher__navigation" hidden>
+                                <button class="button button--soft" type="button" data-role="cameras-back" aria-label="Scroll cameras left">←</button>
+                                <button class="button button--soft" type="button" data-role="cameras-forward" aria-label="Scroll cameras right">→</button>
+                            </div>
                         </div>
 
                         <div class="recording-review-switcher__list">
                             @foreach ($reviewTiles as $reviewTile)
-                                @php($cameraPreviewUrl = is_string($reviewTile['cameraPreviewUrl'] ?? null) ? trim((string) $reviewTile['cameraPreviewUrl']) : '')
-                                @php($cameraPreviewAlt = (string) ($reviewTile['cameraPreviewAlt'] ?? (($reviewTile['cameraName'] ?? 'Camera').' camera preview')))
-                                @php($cameraInitials = (string) ($reviewTile['cameraInitials'] ?? ''))
+                                @php
+                                    $cameraPreviewUrl = is_string($reviewTile['cameraPreviewUrl'] ?? null) ? trim((string) $reviewTile['cameraPreviewUrl']) : '';
+                                    $cameraPreviewAlt = (string) ($reviewTile['cameraPreviewAlt'] ?? (($reviewTile['cameraName'] ?? 'Camera').' camera preview'));
+                                    $cameraInitials = $reviewTile['cameraInitials'] ?? str($reviewTile['cameraName'] ?? '')
+                                        ->trim()->split('/\s+/u')->take(2)
+                                        ->map(fn ($word) => mb_strtoupper(mb_substr($word, 0, 1)))->implode('');
+                                @endphp
                                 <button
                                     class="recording-review-switcher__camera{{ ($activeCameraId ?? null) === (int) ($reviewTile['cameraId'] ?? 0) ? ' is-active' : '' }}"
                                     type="button"
                                     data-role="camera-switch"
+                                    title="{{ $reviewTile['cameraName'] ?? '' }}"
                                     data-camera-id="{{ $reviewTile['cameraId'] }}"
                                     data-camera-name="{{ $reviewTile['cameraName'] ?? '' }}"
                                     data-camera-ip="{{ $reviewTile['cameraIp'] ?? '' }}"
