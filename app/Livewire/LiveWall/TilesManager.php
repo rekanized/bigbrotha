@@ -5,6 +5,7 @@ namespace App\Livewire\LiveWall;
 use App\Models\Camera;
 use App\Models\LiveWall;
 use App\Models\LiveWallTile;
+use App\Support\Strings;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -155,7 +156,7 @@ class TilesManager extends Component
                     (string) ($validated['wallForm']['slug'] ?: $validated['wallForm']['name']),
                     $wall->exists ? $wall->id : null,
                 ),
-                'description' => $this->nullableString($validated['wallForm']['description']),
+                'description' => Strings::trimOrNull($validated['wallForm']['description']),
                 'grid_columns' => (int) $validated['wallForm']['grid_columns'],
                 'default_tile_orientation' => (string) $validated['wallForm']['default_tile_orientation'],
                 'is_default' => (bool) $validated['wallForm']['is_default'],
@@ -364,17 +365,6 @@ class TilesManager extends Component
 
         LiveWall::query()->update(['is_default' => false]);
         LiveWall::query()->whereKey($fallbackWallId)->update(['is_default' => true]);
-    }
-
-    private function nullableString(mixed $value): ?string
-    {
-        if (! is_string($value)) {
-            return null;
-        }
-
-        $value = trim($value);
-
-        return $value === '' ? null : $value;
     }
 
     private function uniqueSlug(string $source, ?int $ignoreWallId = null): string

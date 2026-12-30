@@ -1,14 +1,5 @@
 # Deployment constraints and troubleshooting
 
-## Supported runtime
-
-Use the four-service Docker Compose stack. Host PHP is not the supported test
-runtime. PostgreSQL is the deployment database; SQLite is included for isolated
-tests and development.
-
-The frontend uses Blade, Livewire, plain CSS, and browser JavaScript. There is no
-Node package manager, Vite/Webpack pipeline, CSS preprocessor, or asset build.
-
 ## Access and authentication
 
 - Complete initial setup with the private token from `php artisan setup:token`.
@@ -98,7 +89,7 @@ recording and motion workers.
 Live FFmpeg input analysis remains at one second. A 250 ms experiment reduced
 some startup timings but failed to start every tile in two of twenty synthetic
 cold-start trials, so it was not adopted as the default. See
-[startup validation](live-startup-validation.md) for timings and test limits.
+[the benchmark runner](../tests/Performance/README.md) to repeat the comparison.
 
 The app serves a versioned, vendored MediaMTX reader that shares browser codec
 capability checks across tiles. WHEP signaling still uses the configured relay
@@ -148,6 +139,4 @@ services do not prove camera reachability, remote storage access, or browser ICE
 connectivity. Do not run destructive migration, seeding, pruning, or purge commands
 as a troubleshooting shortcut.
 
-The background service may take several minutes to stop while existing jobs
-finish. The Compose shutdown budget matches Supervisor's worker and scheduler
-budgets; custom job timeouts need corresponding changes to both.
+See [shutdown timing](startup-from-scratch.md#runtime-commands) before changing job timeouts.

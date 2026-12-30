@@ -3,6 +3,7 @@
 namespace App\Services\Relay;
 
 use App\Services\Relay\Concerns\InteractsWithMediaMtxApi;
+use App\Support\Strings;
 
 class MediaMtxPathStatusService
 {
@@ -48,7 +49,7 @@ class MediaMtxPathStatusService
                     continue;
                 }
 
-                $name = $this->stringOrNull($item['name'] ?? null);
+                $name = Strings::trimOrNull($item['name'] ?? null);
                 $available = (bool) ($item['available'] ?? $item['ready'] ?? false);
 
                 if ($name === null || ! ($available && (bool) ($item['online'] ?? false))) {
@@ -60,16 +61,5 @@ class MediaMtxPathStatusService
         }
 
         return $this->activePaths = $paths;
-    }
-
-    private function stringOrNull(mixed $value): ?string
-    {
-        if (! is_string($value)) {
-            return null;
-        }
-
-        $trimmed = trim($value);
-
-        return $trimmed === '' ? null : $trimmed;
     }
 }

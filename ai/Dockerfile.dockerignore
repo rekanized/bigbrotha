@@ -1,0 +1,8 @@
+*
+!ai/fetch_model.py
+!ai/normalize_model.py
+!ai/manifests/nanodet-plus-m-416.json
+!ai/requirements.txt
+!ai/detector.py
+!ai/server.py
+!ai/licenses/

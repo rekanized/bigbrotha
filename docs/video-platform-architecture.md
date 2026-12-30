@@ -118,7 +118,10 @@ accessible modal controls. Live-wall focus mode temporarily hides navigation and
 makes it inert. The wall's bottom dock contains wall and audio controls.
 
 CSS and JavaScript are linked directly from Blade with file-versioned URLs. Icons
-use inline SVG and committed [brand assets](brand-assets.md).
+use inline SVG and static assets. Regenerate the standard manifest PNGs from
+`public/img/bigbrotha-logo.svg`, the Apple and maskable PNGs from the full-bleed
+`public/img/bigbrotha-app-icon.svg`, and the ICO from `public/favicon.svg`.
+Keep the red dot in the artwork independent of recording status.
 
 ## Authentication and persistence
 

@@ -5,10 +5,9 @@ namespace App\Livewire\Recordings;
 use App\Models\CameraRecording;
 use App\Services\ApplicationSettingsService;
 use App\Services\RecordingTimelineReviewService;
+use App\Support\Strings;
 use Illuminate\Contracts\View\View;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Collection;
 use Livewire\Component;
 
 class TimelineReview extends Component
@@ -201,7 +200,11 @@ class TimelineReview extends Component
         $timeline = app(RecordingTimelineReviewService::class);
 
         $recording = $timeline->selectRecordingForStage(
-            $this->recordingsForCameraWindow($cameraId, $windowStart, $windowEnd),
+            $timeline->recordedSegments($windowStart, $windowEnd)
+                ->where('camera_id', $cameraId)
+                ->orderBy('scheduled_for')
+                ->orderBy('id')
+                ->get(),
             $focusAt,
         );
 
@@ -234,11 +237,6 @@ class TimelineReview extends Component
         return min($this->timelineMaximumFocusMs(), max($this->dayStartMs, $focusMs));
     }
 
-    private function timelineDurationMs(): int
-    {
-        return max(1, $this->dayEndMs - $this->dayStartMs);
-    }
-
     private function timelineMaximumFocusMs(): int
     {
         return max($this->dayStartMs, $this->dayEndMs - 1000);
@@ -264,8 +262,8 @@ class TimelineReview extends Component
     {
         return array_values(array_map(function (array $tile): array {
             $cameraName = (string) ($tile['cameraName'] ?? '');
-            $cameraPreviewUrl = $this->normalizeOptionalString($tile['cameraPreviewUrl'] ?? $tile['previewThumbnailUrl'] ?? null);
-            $cameraPreviewAlt = $this->normalizeOptionalString($tile['cameraPreviewAlt'] ?? null)
+            $cameraPreviewUrl = Strings::trimOrNull($tile['cameraPreviewUrl'] ?? $tile['previewThumbnailUrl'] ?? null);
+            $cameraPreviewAlt = Strings::trimOrNull($tile['cameraPreviewAlt'] ?? null)
                 ?? ($cameraName !== '' ? $cameraName.' camera preview' : 'Camera preview');
 
             return [
@@ -283,17 +281,6 @@ class TimelineReview extends Component
                 'segmentCount' => (int) ($tile['segmentCount'] ?? 0),
             ];
         }, array_values(array_filter($reviewTiles, static fn (mixed $tile): bool => is_array($tile)))));
-    }
-
-    private function normalizeOptionalString(mixed $value): ?string
-    {
-        if (! is_string($value)) {
-            return null;
-        }
-
-        $value = trim($value);
-
-        return $value !== '' ? $value : null;
     }
 
     private function cameraInitials(string $cameraName): string
@@ -409,60 +396,14 @@ class TimelineReview extends Component
         $timelineEnd = Carbon::createFromTimestampUTC((int) floor($this->dayEndMs / 1000));
         $timeline = app(RecordingTimelineReviewService::class);
 
-        return $this->recordingsForCameraWindow($cameraId, $windowStart, $windowEnd)
+        return $timeline->recordedSegments($windowStart, $windowEnd)
+            ->where('camera_id', $cameraId)
+            ->orderBy('scheduled_for')
+            ->orderBy('id')
+            ->get()
             ->map(fn (CameraRecording $recording): array => $timeline->recordingReviewPayload($recording, $timelineStart, $timelineEnd))
             ->values()
             ->all();
-    }
-
-    /**
-     * @return Collection<int, CameraRecording>
-     */
-    private function recordingsForCameraWindow(int $cameraId, Carbon $windowStart, Carbon $windowEnd): Collection
-    {
-        return CameraRecording::query()
-            ->with('analysisLabels')
-            ->select($this->timelineRecordingColumns())
-            ->where('camera_id', $cameraId)
-            ->where('status', CameraRecording::STATUS_RECORDED)
-            ->whereNotNull('relative_path')
-            ->where(function (Builder $windowQuery) use ($windowStart, $windowEnd): void {
-                $windowQuery
-                    ->where(function (Builder $scheduledQuery) use ($windowStart, $windowEnd): void {
-                        $scheduledQuery
-                            ->where('scheduled_for', '>=', $windowStart)
-                            ->where('scheduled_for', '<', $windowEnd);
-                    })
-                    ->orWhere(function (Builder $boundedQuery) use ($windowStart, $windowEnd): void {
-                        $boundedQuery
-                            ->whereNotNull('started_at')
-                            ->whereNotNull('ended_at')
-                            ->where('started_at', '<', $windowEnd)
-                            ->where('ended_at', '>', $windowStart);
-                    });
-            })
-            ->orderBy('scheduled_for')
-            ->orderBy('id')
-            ->get();
-    }
-
-    /**
-     * @return array<int, string>
-     */
-    private function timelineRecordingColumns(): array
-    {
-        return [
-            'id',
-            'camera_id',
-            'capture_mode',
-            'status',
-            'scheduled_for',
-            'started_at',
-            'ended_at',
-            'relative_path',
-            'file_size_bytes',
-            'message',
-        ];
     }
 
     private function formatFocusLabel(int $focusMs): string

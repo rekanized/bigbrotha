@@ -31,11 +31,6 @@
         detectionGroups: [],
     });
 
-    const defaultStagePrewarmState = () => ({
-        container: null,
-        entries: new Map(),
-    });
-
     const state = {
         activeCameraId: null,
         bootstrappedRoot: null,
@@ -71,7 +66,6 @@
         scrubPreviewVisible: false,
         rail: defaultRailState(),
         stage: defaultStageControllerState(),
-        stagePrewarm: defaultStagePrewarmState(),
         stageAudioLastSyncAt: 0,
         stageSegmentRequestController: null,
         stageSegmentRequestId: 0,
@@ -388,7 +382,7 @@
         setStageControllerState(scrub.scope, { isPlaying: scrub.wasPlaying });
         applyStageControllerStateToVideo(scrub.scope, scrub.video);
         centerViewportOnFocus(scrub.scope, currentFocusMs(scrub.scope));
-        commitFocus(scrub.scope, currentFocusMs(scrub.scope));
+        commitFocus(scrub.scope);
     };
 
     const seekWithinClip = (scope, seconds) => {
@@ -409,7 +403,7 @@
         centerViewportOnFocus(scope, nextFocus);
         hideScrubPreview(scope);
         void syncStageSegmentToFocus(scope, nextFocus, { fetchIfMissing: true, segmentId });
-        commitFocus(scope, nextFocus);
+        commitFocus(scope);
     };
 
     const navigateClip = async (scope, direction) => {
@@ -926,119 +920,6 @@
 
         return true;
     };
-
-    const resetStagePrewarm = () => {
-        state.stagePrewarm.entries.forEach((entry) => {
-            if (!(entry?.element instanceof HTMLVideoElement)) {
-                return;
-            }
-
-            entry.element.removeAttribute('src');
-
-            try {
-                entry.element.load();
-            } catch (error) {
-            }
-
-            entry.element.remove();
-        });
-
-        state.stagePrewarm.entries.clear();
-
-        if (state.stagePrewarm.container instanceof HTMLElement) {
-            state.stagePrewarm.container.remove();
-        }
-
-        state.stagePrewarm = defaultStagePrewarmState();
-    };
-
-    const ensureStagePrewarmContainer = (scope) => {
-        if (!(scope instanceof HTMLElement)) {
-            return null;
-        }
-
-        if (state.stagePrewarm.container instanceof HTMLElement && state.stagePrewarm.container.isConnected) {
-            return state.stagePrewarm.container;
-        }
-
-        const container = document.createElement('div');
-
-        container.hidden = true;
-        container.setAttribute('aria-hidden', 'true');
-        container.dataset.role = 'stage-prewarm-cache';
-        scope.appendChild(container);
-        state.stagePrewarm.container = container;
-
-        return container;
-    };
-
-    const prewarmStageUrl = (scope, url) => {
-        const normalizedUrl = normalizeMediaUrl(url);
-
-        if (!(scope instanceof HTMLElement) || normalizedUrl === '') {
-            return;
-        }
-
-        const container = ensureStagePrewarmContainer(scope);
-
-        if (!(container instanceof HTMLElement)) {
-            return;
-        }
-
-        const existing = state.stagePrewarm.entries.get(normalizedUrl);
-
-        if (existing?.element instanceof HTMLVideoElement) {
-            existing.lastUsedAt = Date.now();
-
-            return;
-        }
-
-        const element = document.createElement('video');
-
-        element.muted = true;
-        element.preload = 'metadata';
-        element.playsInline = true;
-        element.tabIndex = -1;
-        element.setAttribute('aria-hidden', 'true');
-        element.src = normalizedUrl;
-        container.appendChild(element);
-
-        try {
-            element.load();
-        } catch (error) {
-        }
-
-        state.stagePrewarm.entries.set(normalizedUrl, {
-            element,
-            lastUsedAt: Date.now(),
-        });
-
-        while (state.stagePrewarm.entries.size > 3) {
-            const oldest = Array.from(state.stagePrewarm.entries.entries())
-                .sort((left, right) => left[1].lastUsedAt - right[1].lastUsedAt)[0];
-
-            if (!oldest) {
-                break;
-            }
-
-            const [oldestUrl, entry] = oldest;
-
-            if (entry?.element instanceof HTMLVideoElement) {
-                entry.element.removeAttribute('src');
-
-                try {
-                    entry.element.load();
-                } catch (error) {
-                }
-
-                entry.element.remove();
-            }
-
-            state.stagePrewarm.entries.delete(oldestUrl);
-        }
-    };
-
-    const prewarmStageNeighbors = () => {};
 
     const seekStageVideoToFocus = (scope, video, focusMs = null) => {
         if (!(scope instanceof HTMLElement) || !(video instanceof HTMLVideoElement)) {
@@ -2086,7 +1967,6 @@
         scope.querySelectorAll('.recording-review-focus__volume, [data-role="audio-volume-slider"]').forEach(element => {
             element.setAttribute('aria-label', 'Playback volume for '+host.dataset.cameraName);
         });
-        resetStagePrewarm();
         hideScrubPreview(scope);
         resetRailBootstrapPayload(scope);
         resetRailState();
@@ -3225,7 +3105,6 @@
 
         applyStageControllerStateToVideo(scope, video);
         updateClipProgress(scope);
-        prewarmStageNeighbors(scope, segment);
     };
 
     const scheduleRailRender = (scope) => {
@@ -3798,7 +3677,6 @@
         if (cameraDidChange) {
             state.pendingViewportRestore = false;
             state.viewportScrollTop = null;
-            resetStagePrewarm();
         }
 
         bindRailViewport(scope);
@@ -3814,7 +3692,6 @@
         syncStageAudioState(scope);
         updateStageVolumeUi(scope);
         updateFocusCursor(scope, currentFocusMs(scope));
-        prewarmStageNeighbors(scope, segmentPayloadForFocus(scope, currentFocusMs(scope)));
 
         if (cameraDidChange) {
             centerViewportOnFocus(scope, currentFocusMs(scope));
@@ -4029,40 +3906,7 @@
         updateVisibleRange(scope);
     };
 
-    const railSegments = (scope) => {
-        if (!(scope instanceof HTMLElement)) {
-            return [];
-        }
-
-        return Array.from(scope.querySelectorAll('[data-role="rail-segment"]'))
-            .filter((element) => element instanceof HTMLElement)
-            .sort((left, right) => readNumber(left, 'startMs', 0) - readNumber(right, 'startMs', 0));
-    };
-
-    const nextSegmentForVideo = (scope, video) => {
-        if (!(scope instanceof HTMLElement) || !(video instanceof HTMLVideoElement)) {
-            return null;
-        }
-
-        const segments = railSegments(scope);
-
-        if (segments.length < 2) {
-            return null;
-        }
-
-        const currentRecordingId = String(video.dataset.recordingId || '');
-        const currentIndex = segments.findIndex((segment) => String(segment.dataset.recordingId || '') === currentRecordingId);
-
-        if (currentIndex >= 0) {
-            return segments[currentIndex + 1] || null;
-        }
-
-        const currentEndMs = readNumber(video, 'endMs', 0);
-
-        return segments.find((segment) => readNumber(segment, 'startMs', 0) > currentEndMs) || null;
-    };
-
-    const commitFocus = (scope, focusMs) => {
+    const commitFocus = (scope) => {
         persistReviewInUrl(scope);
         const viewport = railViewport(scope);
 
@@ -4154,7 +3998,7 @@
                 fetchIfMissing: true,
                 resumePlayback: true,
             });
-            commitFocus(scope, nextFocus);
+            commitFocus(scope);
         };
 
         const handlePlay = () => {
@@ -4272,7 +4116,7 @@
             fetchIfMissing: true,
             segmentId: button.dataset.recordingId,
         });
-        commitFocus(scope, nextFocus);
+        commitFocus(scope);
     };
 
     // The viewport captures the pointer for scrubbing, so a mouse click may
@@ -4440,7 +4284,7 @@
             fetchIfMissing: true,
         });
         state.drag = null;
-        commitFocus(scope, nextFocus);
+        commitFocus(scope);
     };
 
     const handleKeyDown = (event) => {
@@ -4482,7 +4326,7 @@
         void syncStageSegmentToFocus(scope, nextFocus, {
             fetchIfMissing: true,
         });
-        commitFocus(scope, nextFocus);
+        commitFocus(scope);
         event.preventDefault();
     };
 
@@ -4491,7 +4335,7 @@
         const scope = rootFor(target);
         if (scope && target instanceof HTMLInputElement && target.dataset.role === 'clip-seek') {
             seekWithinClip(scope, Number(target.value));
-            if (!state.clipScrub) commitFocus(scope, currentFocusMs(scope));
+            if (!state.clipScrub) commitFocus(scope);
             return;
         }
 
@@ -4685,7 +4529,6 @@
         state.viewportScrollTop = null;
         state.zoomScale = null;
         state.stage = defaultStageControllerState();
-        resetStagePrewarm();
         clearStageSourceLoadWatchdog();
     };
 

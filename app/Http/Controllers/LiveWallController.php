@@ -67,7 +67,7 @@ class LiveWallController extends Controller
                     : null;
                 $path = $liveDefinition['path'] ?? null;
                 $readerUrl = is_string($whepUrl) && $whepUrl !== ''
-                    ? $relayConfig->browserReaderUrlForPath((string) $path, $request)
+                    ? $relayConfig->browserReaderUrl()
                     : null;
 
                 $sessionBootstrap = null;

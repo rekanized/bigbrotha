@@ -5,6 +5,7 @@ namespace App\Services\Relay;
 use App\Models\Camera;
 use App\Services\CameraLiveStreamService;
 use App\Services\CameraRecordingService;
+use App\Support\Strings;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 
@@ -58,14 +59,6 @@ class MediaMtxConfigService
         $definition = $this->cameraRelayDefinition($camera);
 
         return $this->playableRelayDefinition($definition);
-    }
-
-    /**
-     * @return array{mode: 'source', repair_timestamps: bool, use_wallclock_timestamps: bool, path: string, source_path: string, index: int|null, profile: array<string, string|null>, authenticated_uri: string, transport: string, live_transcode: array{quality: string, rate_control: string, bitrate_kbps: int|null}}|null
-     */
-    public function cameraRecordingRelayDefinition(Camera $camera, ?int $profileIndex = null): ?array
-    {
-        return $this->cameraSourceRelayDefinition($camera, $profileIndex);
     }
 
     /**
@@ -138,51 +131,16 @@ class MediaMtxConfigService
         return $this->cameraProfilePlaybackDefinition($camera, $sourceDefinition['index']);
     }
 
-    public function recordingPathName(Camera $camera, ?int $profileIndex = null): string
-    {
-        return $this->sourcePathName($camera, $profileIndex);
-    }
-
-    public function browserPlayerUrl(Camera $camera, ?Request $request = null): ?string
-    {
-        $definition = $this->cameraLivePlaybackDefinition($camera);
-
-        if ($definition === null) {
-            return null;
-        }
-
-        $baseUrl = $this->browserBaseUrl($request);
-        $query = (string) config('mediamtx.webrtc.iframe_query', '');
-
-        return rtrim($baseUrl, '/').'/'.$definition['path'].'/'.($query !== '' ? '?'.$query : '');
-    }
-
-    public function browserWhepUrl(Camera $camera, ?Request $request = null): ?string
-    {
-        $definition = $this->cameraLivePlaybackDefinition($camera);
-
-        if ($definition === null) {
-            return null;
-        }
-
-        return $this->browserWhepUrlForPath($definition['path'], $request);
-    }
-
     public function browserWhepUrlForPath(string $path, ?Request $request = null): string
     {
         return rtrim($this->browserBaseUrl($request), '/').'/'.$path.'/whep';
     }
 
-    public function browserReaderUrlForPath(string $path, ?Request $request = null): string
+    public function browserReaderUrl(): string
     {
         // Keep the reader version tied to the app, including its shared codec
         // detection patch. WHEP signaling still uses the configured relay URL.
         return asset('js/vendor/mediamtx-reader.js').'?v='.filemtime(public_path('js/vendor/mediamtx-reader.js'));
-    }
-
-    public function internalPlayerUrl(string $path): string
-    {
-        return rtrim((string) config('mediamtx.webrtc.internal_base_url'), '/').'/'.$path;
     }
 
     /**
@@ -364,8 +322,8 @@ class MediaMtxConfigService
             return $left['index'] === $right['index'];
         }
 
-        return $this->stringOrNull($left['profile']['uri'] ?? null) !== null
-            && $this->stringOrNull($left['profile']['uri'] ?? null) === $this->stringOrNull($right['profile']['uri'] ?? null);
+        return Strings::trimOrNull($left['profile']['uri'] ?? null) !== null
+            && Strings::trimOrNull($left['profile']['uri'] ?? null) === Strings::trimOrNull($right['profile']['uri'] ?? null);
     }
 
     /**
@@ -394,7 +352,7 @@ class MediaMtxConfigService
      */
     private function definitionCanRetryWhenUnavailable(array $definition): bool
     {
-        $probeSource = $this->stringOrNull($definition['profile']['probe_source'] ?? null);
+        $probeSource = Strings::trimOrNull($definition['profile']['probe_source'] ?? null);
 
         return $probeSource === null || strcasecmp($probeSource, 'motion-buffer') !== 0;
     }
@@ -404,8 +362,8 @@ class MediaMtxConfigService
      */
     private function definitionSupportsColdStart(array $definition): bool
     {
-        $probeStatus = $this->stringOrNull($definition['profile']['probe_status'] ?? null);
-        $probeSource = $this->stringOrNull($definition['profile']['probe_source'] ?? null);
+        $probeStatus = Strings::trimOrNull($definition['profile']['probe_status'] ?? null);
+        $probeSource = Strings::trimOrNull($definition['profile']['probe_source'] ?? null);
 
         if ($probeStatus === null) {
             return true;
@@ -435,22 +393,11 @@ class MediaMtxConfigService
             return true;
         }
 
-        if ($this->stringOrNull($definition['profile']['probe_status'] ?? null) === null) {
+        if (Strings::trimOrNull($definition['profile']['probe_status'] ?? null) === null) {
             return true;
         }
 
         return ($definition['profile']['transport_persistable'] ?? false) === true;
-    }
-
-    private function stringOrNull(mixed $value): ?string
-    {
-        if (! is_string($value)) {
-            return null;
-        }
-
-        $trimmed = trim($value);
-
-        return $trimmed === '' ? null : $trimmed;
     }
 
     private function browserBaseUrl(?Request $request = null): string
@@ -730,9 +677,9 @@ class MediaMtxConfigService
             return [];
         }
 
-        $configuredDecoder = $this->stringOrNull(config('mediamtx.transcode.hardware_acceleration.decoder'));
+        $configuredDecoder = Strings::trimOrNull(config('mediamtx.transcode.hardware_acceleration.decoder'));
         $decoder = $configuredDecoder ?? $this->hardwareAccelerationDecoder($engine, $profile);
-        $device = $this->stringOrNull(config('mediamtx.transcode.hardware_acceleration.device'));
+        $device = Strings::trimOrNull(config('mediamtx.transcode.hardware_acceleration.device'));
 
         return match ($engine) {
             'cuda', 'nvidia', 'nvenc' => array_merge(
@@ -868,7 +815,7 @@ class MediaMtxConfigService
      */
     private function nvidiaVideoTranscodeArguments(int $gop, array $transcodeOptions): array
     {
-        $encoder = $this->stringOrNull(config('mediamtx.transcode.hardware_acceleration.encoder')) ?? 'h264_nvenc';
+        $encoder = Strings::trimOrNull(config('mediamtx.transcode.hardware_acceleration.encoder')) ?? 'h264_nvenc';
 
         return array_merge([
             '-c:v',
@@ -901,7 +848,7 @@ class MediaMtxConfigService
      */
     private function quickSyncVideoTranscodeArguments(int $gop, array $transcodeOptions): array
     {
-        $encoder = $this->stringOrNull(config('mediamtx.transcode.hardware_acceleration.encoder')) ?? 'h264_qsv';
+        $encoder = Strings::trimOrNull(config('mediamtx.transcode.hardware_acceleration.encoder')) ?? 'h264_qsv';
 
         return array_merge([
             '-c:v',

@@ -16,38 +16,6 @@ class RecordingMotionDetectorService
     ) {}
 
     /**
-     * @param  array{authenticated_uri: string, transport: string}  $source
-     * @return array{detected: bool, activity_ratio: float, changed_pixels: int, selected_pixels: int, frame_count: int, changed_indexes: array<int, int>}
-     */
-    public function detect(Camera $camera, array $source): array
-    {
-        $analysisSeconds = max(3, (int) config('recording.motion.analysis_seconds', 5));
-
-        return $this->detectFromInput($camera, array_merge([
-            '-rtsp_transport',
-            $source['transport'],
-            '-thread_queue_size',
-            (string) config('ffmpeg.motion.thread_queue_size', 512),
-            '-timeout',
-            (string) config('ffmpeg.motion.rw_timeout', 20000000),
-            '-rtbufsize',
-            (string) config('ffmpeg.motion.rtbufsize', '32M'),
-            '-fflags',
-            (string) config('ffmpeg.motion.input_fflags', '+genpts+discardcorrupt'),
-            '-use_wallclock_as_timestamps',
-            config('ffmpeg.motion.use_wallclock_timestamps', true) ? '1' : '0',
-            '-probesize',
-            (string) config('ffmpeg.motion.input_probe_size', 131072),
-            '-analyzeduration',
-            (string) config('ffmpeg.motion.input_analyze_duration', 500000),
-            '-t',
-            (string) $analysisSeconds,
-            '-i',
-            $source['authenticated_uri'],
-        ]), $analysisSeconds);
-    }
-
-    /**
      * @return array{detected: bool, activity_ratio: float, changed_pixels: int, selected_pixels: int, frame_count: int, changed_indexes: array<int, int>}
      */
     public function detectClip(Camera $camera, string $absolutePath, ?int $offsetSeconds = null, ?int $durationSeconds = null): array

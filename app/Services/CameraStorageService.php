@@ -495,32 +495,6 @@ class CameraStorageService
         ];
     }
 
-    /**
-     * @return resource|false
-     */
-    public function openRecordingReadStream(?string $recordingPath)
-    {
-        $relativePath = $this->privateStorageRelativePath($recordingPath);
-
-        if ($relativePath === null) {
-            return false;
-        }
-
-        if (! $this->usesNetworkCameraStorage($relativePath)) {
-            $absolutePath = $this->resolveExistingPrivateAbsolutePath($relativePath);
-
-            return $absolutePath !== null ? @fopen($absolutePath, 'rb') : false;
-        }
-
-        $diskPath = $this->cameraDiskRelativePath($relativePath);
-
-        try {
-            return $this->cameraDisk()->readStream($diskPath);
-        } catch (Throwable) {
-            return false;
-        }
-    }
-
     public function privateFileExists(?string $path): bool
     {
         return $this->privateFileAvailability($path) === self::RECORDING_AVAILABILITY_PRESENT;
@@ -536,12 +510,6 @@ class CameraStorageService
 
         if ($this->usesNetworkCameraStorage($relativePath)) {
             return $this->networkCameraDiskAvailability($this->cameraDiskRelativePath($relativePath));
-        }
-
-        if ($this->isCameraRelativePath($relativePath)) {
-            return $this->resolveExistingPrivateAbsolutePath($relativePath) !== null
-                ? self::RECORDING_AVAILABILITY_PRESENT
-                : self::RECORDING_AVAILABILITY_MISSING;
         }
 
         return $this->resolveExistingPrivateAbsolutePath($relativePath) !== null

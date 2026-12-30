@@ -7,6 +7,7 @@ use App\Services\Concerns\ResolvesConfiguredBinaries;
 use App\Services\Relay\MediaMtxPathNamer;
 use App\Services\Relay\MediaMtxPathStatusService;
 use App\Support\CameraUrl;
+use App\Support\Strings;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -32,7 +33,7 @@ class CameraLiveStreamService
             return $this->selectExplicitProfile($camera, $profileIndex);
         }
 
-        return $this->selectConfiguredPath($camera, $this->stringOrNull($camera->rtsp_path), 'Configured live feed');
+        return $this->selectConfiguredPath($camera, Strings::trimOrNull($camera->rtsp_path), 'Configured live feed');
     }
 
     public function mjpegResponse(Camera $camera, ?int $profileIndex = null): StreamedResponse
@@ -266,7 +267,7 @@ class CameraLiveStreamService
             'Cache-Control' => 'no-store, no-cache, must-revalidate',
             'Pragma' => 'no-cache',
             'X-Accel-Buffering' => 'no',
-            'X-Live-Profile-Name' => $this->stringOrNull($selection['profile']['name'] ?? null) ?? 'Unnamed profile',
+            'X-Live-Profile-Name' => Strings::trimOrNull($selection['profile']['name'] ?? null) ?? 'Unnamed profile',
         ], $headers);
     }
 
@@ -457,7 +458,7 @@ class CameraLiveStreamService
     {
         $profile = $camera->rtspProfiles()[$profileIndex] ?? null;
 
-        if (! is_array($profile) || $this->stringOrNull($profile['uri'] ?? null) === null) {
+        if (! is_array($profile) || Strings::trimOrNull($profile['uri'] ?? null) === null) {
             return null;
         }
 
@@ -480,8 +481,8 @@ class CameraLiveStreamService
                 continue;
             }
 
-            $profileUri = $this->stringOrNull($profile['uri'] ?? null);
-            $profilePath = $this->profileRtspPath($profile);
+            $profileUri = Strings::trimOrNull($profile['uri'] ?? null);
+            $profilePath = CameraUrl::profileRtspPath($profile);
 
             if (($profilePath !== null && $profilePath === $configuredPath)
                 || ($configuredEndpoint !== null && $profileUri !== null && $profileUri === $configuredEndpoint)) {
@@ -514,57 +515,15 @@ class CameraLiveStreamService
     /**
      * @param  array<string, string|null>  $profile
      */
-    private function profileRtspPath(array $profile): ?string
-    {
-        $savedPath = $this->stringOrNull($profile['path'] ?? null);
-
-        if ($savedPath !== null) {
-            return $savedPath;
-        }
-
-        $uri = $this->stringOrNull($profile['uri'] ?? null);
-
-        if ($uri === null) {
-            return null;
-        }
-
-        $parts = parse_url($uri);
-
-        if (! is_array($parts)) {
-            return null;
-        }
-
-        $path = (string) ($parts['path'] ?? '');
-        $query = isset($parts['query']) ? '?'.$parts['query'] : '';
-
-        return $path !== '' || $query !== '' ? $path.$query : null;
-    }
-
-    /**
-     * @param  array<string, string|null>  $profile
-     */
     private function authenticatedUri(Camera $camera, array $profile): string
     {
-        $uri = $this->stringOrNull($profile['uri'] ?? null);
+        $uri = Strings::trimOrNull($profile['uri'] ?? null);
 
         if ($uri === null) {
             throw new RuntimeException('The selected RTSP profile does not contain a usable URI.');
         }
 
-        CameraUrl::assertRtsp($uri);
-        $parts = parse_url($uri);
-
-        if (! is_array($parts) || isset($parts['user']) || $camera->username === null || $camera->username === '' || $camera->password === null || $camera->password === '') {
-            return $uri;
-        }
-
-        $authority = rawurlencode($camera->username).':'.rawurlencode($camera->password).'@'.$parts['host'];
-
-        if (isset($parts['port'])) {
-            $authority .= ':'.$parts['port'];
-        }
-
-        return ($parts['scheme'] ?? 'rtsp').'://'.$authority.($parts['path'] ?? '').(isset($parts['query']) ? '?'.$parts['query'] : '');
+        return CameraUrl::withRtspCredentials($uri, $camera->username, $camera->password);
     }
 
     private function transport(Camera $camera): string
@@ -579,16 +538,5 @@ class CameraLiveStreamService
         return $message === ''
             ? 'The live stream stopped without a diagnostic message.'
             : Str::limit($message, 220);
-    }
-
-    private function stringOrNull(mixed $value): ?string
-    {
-        if (! is_string($value)) {
-            return null;
-        }
-
-        $trimmed = trim($value);
-
-        return $trimmed === '' ? null : $trimmed;
     }
 }

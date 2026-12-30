@@ -40,8 +40,8 @@ class DockerRuntimeConfigurationTest extends TestCase
         $this->assertStringContainsString('COPY docker/php-fpm-production.conf', $dockerfile);
         $this->assertStringContainsString('APP_KEY_FILE=/app/bootstrap-persist/app.key', $dockerfile);
         $this->assertStringContainsString('MEDIAMTX_AUTH_CALLBACK_URL=http://app:8080/relay/auth/mediamtx', $dockerfile);
-        $this->assertStringContainsString('COPY docker/healthcheck.sh /usr/local/bin/healthcheck', $dockerfile);
-        $this->assertStringContainsString('COPY docker/run-relay.sh /usr/local/bin/run-relay', $dockerfile);
+        $this->assertStringContainsString('COPY --chmod=0755 docker/healthcheck.sh /usr/local/bin/healthcheck', $dockerfile);
+        $this->assertStringContainsString('COPY --chmod=0755 docker/run-relay.sh /usr/local/bin/run-relay', $dockerfile);
         $this->assertStringContainsString('CMD ["/usr/local/bin/healthcheck"]', $dockerfile);
         $this->assertStringContainsString('CMD ["run-app"]', $dockerfile);
         $this->assertStringNotContainsString("env('GOOGLE_", $services);

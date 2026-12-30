@@ -2,7 +2,7 @@
 
 ## Development
 
-Install Git and Docker with Compose. Prepare a separate development deployment:
+Install Git and Docker with BuildKit and Compose. Prepare a separate development deployment:
 
 ```sh
 cp .env.example .env
@@ -18,7 +18,10 @@ version is not the supported test runtime.
 
 Blade, Livewire, plain CSS, and browser JavaScript render the interface directly.
 Do not add npm, Node tooling, Vite, Webpack, or a frontend compilation step.
-Dependencies are managed with Composer and the committed lock file.
+Dependencies are managed with Composer and the committed lock file. The app
+installs them at startup into the shared development volume. Compose masks
+the checkout's `.env` in the container and supplies runtime values directly.
+See the [architecture overview](docs/video-platform-architecture.md).
 
 ## Checks
 
@@ -61,11 +64,10 @@ Use fictional fixtures; never commit private configuration, keys, media, camera
 inventory exports, or database backups. Follow [SECURITY.md](SECURITY.md) for
 vulnerability reports.
 
-Use documentation addresses such as `192.0.2.10` and reserved hostnames such as
-`camera.example.test` for camera fixtures. Credentials in fixtures must be
-obvious test values. Keep production camera exports, deployment backups, and
-machine-specific paths out of source files and documentation.
+Use documentation addresses such as `192.0.2.10`, reserved hostnames such
+as `camera.example.test` and obvious test credentials.
 
+Review the [historical credential exposure](docs/security-assessment-2026-10-06.md).
 Before making a repository public, scan both the tracked source and all Git
 history for secrets and private deployment details. Deleting a file or adding
 it to `.gitignore` does not remove older committed copies. If history contains
@@ -73,9 +75,8 @@ private data, publish a clean source snapshot or sanitize the history first;
 rotate any exposed credentials before publication.
 
 Maintainers can run `PUSH_IMAGES=false ./publish.sh` to validate a release locally.
-The default release build refreshes base images and package layers. It runs the
-test suite, PHP formatting, shell syntax, and Compose checks, and validates the
-final image before any push. Running the script
-without `PUSH_IMAGES=false` publishes to Docker Hub and is a separate release
-operation. GitHub publication must use a repository whose full history has been
-reviewed for private data.
+The release build pulls base images and refreshes Debian packages once for
+both test and production targets. The script runs the test suite, checks PHP
+formatting, shell syntax and Compose configuration, then validates the final
+image. Running it without `PUSH_IMAGES=false` publishes to Docker Hub.
+Review the full repository history for private data before publishing to GitHub.

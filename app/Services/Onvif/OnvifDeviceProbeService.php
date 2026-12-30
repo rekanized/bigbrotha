@@ -3,9 +3,7 @@
 namespace App\Services\Onvif;
 
 use App\Support\CameraUrl;
-use App\Support\Logging\SensitiveDataRedactor;
 use App\Support\OnvifXml;
-use DOMDocument;
 use DOMElement;
 use DOMNode;
 use DOMXPath;
@@ -90,7 +88,8 @@ class OnvifDeviceProbeService
             'Unable to read ONVIF network interface details from the camera.',
         );
 
-        $fault = $this->extractFault($response->body());
+        $xpath = OnvifXml::createXPath($response->body());
+        $fault = OnvifXml::extractFault($xpath);
 
         if ($fault !== null) {
             throw new RuntimeException('The ONVIF service rejected the network interface request: '.$fault);
@@ -102,7 +101,7 @@ class OnvifDeviceProbeService
 
         if ($response->failed()) {
             $message = 'The ONVIF service returned HTTP '.$response->status().' while reading network interfaces.';
-            $excerpt = $this->excerpt($response->body());
+            $excerpt = OnvifXml::excerpt($response->body());
 
             if ($excerpt !== null) {
                 $message .= ' Response excerpt: '.$excerpt;
@@ -111,7 +110,7 @@ class OnvifDeviceProbeService
             throw new RuntimeException($message);
         }
 
-        return $this->parseNetworkInterfaces($response->body())[0] ?? [
+        return $this->parseNetworkInterfaces($xpath)[0] ?? [
             'ipv4_address' => null,
             'mac_address' => null,
         ];
@@ -149,8 +148,8 @@ class OnvifDeviceProbeService
     private function buildEnvelope(string $serviceUrl, string $action, string $body, ?string $username, ?string $password): string
     {
         $messageId = 'urn:uuid:'.Str::uuid()->toString();
-        $securityHeader = $this->buildSecurityHeader($username, $password);
-        $escapedServiceUrl = $this->escapeXml($serviceUrl);
+        $securityHeader = OnvifXml::buildSecurityHeader($username, $password);
+        $escapedServiceUrl = OnvifXml::escapeXml($serviceUrl);
 
         return <<<XML
 <?xml version="1.0" encoding="UTF-8"?>
@@ -172,38 +171,12 @@ class OnvifDeviceProbeService
 XML;
     }
 
-    private function buildSecurityHeader(?string $username, ?string $password): string
-    {
-        if ($username === null || $username === '' || $password === null || $password === '') {
-            return '';
-        }
-
-        $created = now()->utc()->format('Y-m-d\TH:i:s\Z');
-        $nonceBytes = random_bytes(16);
-        $nonce = base64_encode($nonceBytes);
-        $digest = base64_encode(sha1($nonceBytes.$created.$password, true));
-
-        return <<<XML
-
-        <wsse:Security s:mustUnderstand="1"
-            xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd"
-            xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd">
-            <wsse:UsernameToken>
-                <wsse:Username>{$this->escapeXml($username)}</wsse:Username>
-                <wsse:Password Type="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest">{$digest}</wsse:Password>
-                <wsse:Nonce EncodingType="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary">{$nonce}</wsse:Nonce>
-                <wsu:Created>{$created}</wsu:Created>
-            </wsse:UsernameToken>
-        </wsse:Security>
-XML;
-    }
-
     /**
      * @return array<string, string|null>
      */
     private function parseResponse(string $payload): array
     {
-        $xpath = $this->createXPath($payload);
+        $xpath = OnvifXml::createXPath($payload);
 
         if ($xpath === null) {
             return [
@@ -213,18 +186,18 @@ XML;
                 'firmware_version' => null,
                 'serial_number' => null,
                 'hardware_id' => null,
-                'excerpt' => $this->excerpt($payload),
+                'excerpt' => OnvifXml::excerpt($payload),
             ];
         }
 
         return [
-            'fault' => $this->extractFault($payload),
+            'fault' => OnvifXml::extractFault($xpath),
             'manufacturer' => $this->firstValue($xpath, ['//*[local-name()="Manufacturer"]']),
             'model' => $this->firstValue($xpath, ['//*[local-name()="Model"]']),
             'firmware_version' => $this->firstValue($xpath, ['//*[local-name()="FirmwareVersion"]']),
             'serial_number' => $this->firstValue($xpath, ['//*[local-name()="SerialNumber"]']),
             'hardware_id' => $this->firstValue($xpath, ['//*[local-name()="HardwareId"]']),
-            'excerpt' => $this->excerpt($payload),
+            'excerpt' => OnvifXml::excerpt($payload),
         ];
     }
 
@@ -244,30 +217,11 @@ XML;
         return null;
     }
 
-    private function extractFault(string $payload): ?string
-    {
-        $xpath = $this->createXPath($payload);
-
-        if ($xpath === null) {
-            return null;
-        }
-
-        $fault = $this->firstValue($xpath, [
-            '//*[local-name()="Fault"]/*[local-name()="Reason"]/*[local-name()="Text"]',
-            '//*[local-name()="Fault"]/*[local-name()="faultstring"]',
-            '//*[local-name()="Reason"]/*[local-name()="Text"]',
-        ]);
-
-        return $fault !== null ? SensitiveDataRedactor::message($fault) : null;
-    }
-
     /**
      * @return array<int, array{ipv4_address: string|null, mac_address: string|null}>
      */
-    private function parseNetworkInterfaces(string $payload): array
+    private function parseNetworkInterfaces(?DOMXPath $xpath): array
     {
-        $xpath = $this->createXPath($payload);
-
         if ($xpath === null) {
             return [];
         }
@@ -312,24 +266,6 @@ XML;
         return $interfaces;
     }
 
-    private function createXPath(string $payload): ?DOMXPath
-    {
-        OnvifXml::assertSafe($payload);
-        $document = new DOMDocument;
-        $previousState = libxml_use_internal_errors(true);
-
-        try {
-            if (! @$document->loadXML($payload, LIBXML_NONET) || $document->doctype !== null) {
-                return null;
-            }
-        } finally {
-            libxml_clear_errors();
-            libxml_use_internal_errors($previousState);
-        }
-
-        return new DOMXPath($document);
-    }
-
     private function normalizeIpv4Address(?string $value): ?string
     {
         if (! is_string($value) || filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
@@ -352,21 +288,5 @@ XML;
         }
 
         return implode(':', str_split($hex, 2));
-    }
-
-    private function excerpt(string $payload): ?string
-    {
-        $excerpt = trim(preg_replace('/\s+/', ' ', strip_tags($payload)) ?? '');
-
-        if ($excerpt === '') {
-            return null;
-        }
-
-        return Str::limit(SensitiveDataRedactor::message($excerpt), 240);
-    }
-
-    private function escapeXml(string $value): string
-    {
-        return htmlspecialchars($value, ENT_XML1 | ENT_COMPAT, 'UTF-8');
     }
 }

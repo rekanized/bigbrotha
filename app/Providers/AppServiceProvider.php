@@ -8,8 +8,6 @@ use App\Services\ApplicationSettingStore;
 use App\Services\AuthenticationSettingsService;
 use App\Services\Relay\MediaMtxPathStatusService;
 use App\Services\RuntimeHeartbeatService;
-use FFMpeg\FFMpeg;
-use FFMpeg\FFProbe;
 use Illuminate\Queue\Events\JobExceptionOccurred;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
@@ -24,46 +22,12 @@ use Throwable;
 
 class AppServiceProvider extends ServiceProvider
 {
-    /**
-     * Register any application services.
-     */
     public function register(): void
     {
         $this->app->scoped(ApplicationSettingStore::class, static fn (): ApplicationSettingStore => new ApplicationSettingStore);
         $this->app->scoped(MediaMtxPathStatusService::class, static fn (): MediaMtxPathStatusService => new MediaMtxPathStatusService);
-
-        $this->app->singleton(FFProbe::class, function ($app) {
-            $config = $app['config']->get('ffmpeg');
-
-            $this->normalizeSharedDirectory((string) $config['temporary_directory']);
-
-            return FFProbe::create([
-                'ffprobe.binaries' => $config['ffprobe']['binaries'],
-                'timeout' => $config['timeout'],
-            ]);
-        });
-
-        $this->app->singleton(FFMpeg::class, function ($app) {
-            $config = $app['config']->get('ffmpeg');
-
-            $this->normalizeSharedDirectory((string) $config['temporary_directory']);
-
-            return FFMpeg::create([
-                'ffmpeg.binaries' => $config['ffmpeg']['binaries'],
-                'ffprobe.binaries' => $config['ffprobe']['binaries'],
-                'timeout' => $config['timeout'],
-                'ffmpeg.threads' => $config['ffmpeg']['threads'],
-                'temporary_directory' => $config['temporary_directory'],
-            ], probe: $app->make(FFProbe::class));
-        });
-
-        $this->app->alias(FFMpeg::class, 'ffmpeg');
-        $this->app->alias(FFProbe::class, 'ffprobe');
     }
 
-    /**
-     * Bootstrap any application services.
-     */
     public function boot(): void
     {
         if ($this->app->runningInConsole()) {

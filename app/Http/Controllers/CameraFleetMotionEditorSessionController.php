@@ -49,7 +49,7 @@ class CameraFleetMotionEditorSessionController extends Controller
             ],
             'profile_index' => $definition['index'],
             'whep_url' => $whepUrl,
-            'reader_url' => $relayConfig->browserReaderUrlForPath($definition['path'], $request),
+            'reader_url' => $relayConfig->browserReaderUrl(),
             'access_token' => $accessTokenService->issueReadToken($request->user(), $definition['path']),
             'expires_in' => $accessTokenService->ttl(),
             'stream' => $relayConfig->browserCompatibleStreamFormat(),

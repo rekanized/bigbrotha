@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Support\Carbon;
 
 class CameraRecording extends Model
 {
@@ -55,8 +56,6 @@ class CameraRecording extends Model
     }
 
     /**
-     * Get the attributes that should be cast.
-     *
      * @return array<string, string>
      */
     protected function casts(): array
@@ -84,5 +83,14 @@ class CameraRecording extends Model
     public function camera(): BelongsTo
     {
         return $this->belongsTo(Camera::class);
+    }
+
+    public function durationSeconds(): ?int
+    {
+        if (! $this->started_at instanceof Carbon || ! $this->ended_at instanceof Carbon) {
+            return null;
+        }
+
+        return max(0, $this->started_at->diffInSeconds($this->ended_at));
     }
 }

@@ -357,8 +357,6 @@ class TimelineReviewTest extends TestCase
             collect([$camera->fresh()]),
             collect([$recording]),
             now()->utc()->setDate(2026, 4, 3)->setTime(12, 0, 30),
-            now()->utc()->setDate(2026, 4, 3)->startOfDay(),
-            now()->utc()->setDate(2026, 4, 4)->startOfDay(),
         );
 
         $this->assertSame(
@@ -409,8 +407,6 @@ class TimelineReviewTest extends TestCase
             collect([$camera]),
             collect([$recording]),
             now()->utc()->setDate(2026, 4, 3)->setTime(12, 0, 30),
-            now()->utc()->setDate(2026, 4, 3)->startOfDay(),
-            now()->utc()->setDate(2026, 4, 4)->startOfDay(),
         );
 
         $this->assertSame(

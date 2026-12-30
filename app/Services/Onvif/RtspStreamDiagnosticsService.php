@@ -8,6 +8,7 @@ use App\Services\Concerns\ResolvesConfiguredBinaries;
 use App\Services\Relay\MediaMtxConfigService;
 use App\Services\Relay\MediaMtxPathStatusService;
 use App\Support\CameraUrl;
+use App\Support\Strings;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -29,7 +30,7 @@ class RtspStreamDiagnosticsService
 
     public function testAndPreview(Camera $camera, array $profile, int $profileIndex, int $timeoutSeconds = 12): array
     {
-        $uri = $this->stringOrNull($profile['uri'] ?? null);
+        $uri = Strings::trimOrNull($profile['uri'] ?? null);
 
         if ($uri === null) {
             throw new RuntimeException('This RTSP profile does not have a stream URI yet. Refresh RTSP profiles first.');
@@ -43,7 +44,7 @@ class RtspStreamDiagnosticsService
         }
 
         $transport = in_array($camera->rtsp_transport, ['tcp', 'udp'], true) ? $camera->rtsp_transport : 'tcp';
-        $authenticatedUri = $this->injectCredentials($uri, $camera->username, $camera->password);
+        $authenticatedUri = CameraUrl::withRtspCredentials($uri, $camera->username, $camera->password);
         $probeCheckedAt = now()->utc()->format('Y-m-d H:i:s').' UTC';
         $previewPath = $this->buildPreviewRelativePath($camera, $profile, $profileIndex);
         $storage = app(CameraStorageService::class);
@@ -53,8 +54,8 @@ class RtspStreamDiagnosticsService
         $fallbackFailures = [];
         $successfulSource = null;
         $streamInfo = [
-            'codec_name' => $this->stringOrNull($profile['video_codec'] ?? null),
-            'resolution' => $this->stringOrNull($profile['video_resolution'] ?? null),
+            'codec_name' => Strings::trimOrNull($profile['video_codec'] ?? null),
+            'resolution' => Strings::trimOrNull($profile['video_resolution'] ?? null),
         ];
 
         foreach ($directSources as $source) {
@@ -225,7 +226,7 @@ class RtspStreamDiagnosticsService
         $height = isset($stream['height']) ? (string) $stream['height'] : null;
 
         return [
-            'codec_name' => $this->stringOrNull($stream['codec_name'] ?? null),
+            'codec_name' => Strings::trimOrNull($stream['codec_name'] ?? null),
             'resolution' => $width !== null && $height !== null ? $width.'x'.$height : null,
             'has_b_frames' => isset($stream['has_b_frames']) ? max(0, (int) $stream['has_b_frames']) : null,
         ];
@@ -240,7 +241,7 @@ class RtspStreamDiagnosticsService
 
         return [
             'codec_name' => in_array($codec, ['h264', 'h.264', 'h265', 'h.265', 'hevc', 'mjpeg', 'jpeg', 'mpeg4'], true) ? $codec : null,
-            'resolution' => $this->stringOrNull($profile['video_resolution'] ?? $profile['resolution'] ?? null),
+            'resolution' => Strings::trimOrNull($profile['video_resolution'] ?? $profile['resolution'] ?? null),
             'has_b_frames' => $profile['video_has_b_frames'] ?? null,
         ];
     }
@@ -250,8 +251,8 @@ class RtspStreamDiagnosticsService
      */
     private function buildPreviewRelativePath(Camera $camera, array $profile, int $profileIndex): string
     {
-        $baseName = $this->stringOrNull($profile['name'] ?? null)
-            ?? $this->stringOrNull($profile['token'] ?? null)
+        $baseName = Strings::trimOrNull($profile['name'] ?? null)
+            ?? Strings::trimOrNull($profile['token'] ?? null)
             ?? 'profile-'.($profileIndex + 1);
 
         return app(CameraStorageService::class)->previewRelativePath(
@@ -545,7 +546,7 @@ class RtspStreamDiagnosticsService
         foreach ($definitions as $definition) {
             $sources[] = [
                 'label' => $definition['label'],
-                'uri' => $this->injectCredentials($internalBaseUrl.'/'.$definition['path'], $readerUser, $readerPass),
+                'uri' => CameraUrl::withRtspCredentials($internalBaseUrl.'/'.$definition['path'], $readerUser, $readerPass),
                 'transport' => $definition['transport'],
                 'preserves_video' => $definition['preserves_video'],
             ];
@@ -608,8 +609,8 @@ class RtspStreamDiagnosticsService
             return true;
         }
 
-        return $this->stringOrNull($definition['profile']['uri'] ?? null) !== null
-            && $this->stringOrNull($definition['profile']['uri'] ?? null) === $this->stringOrNull($profile['uri'] ?? null);
+        return Strings::trimOrNull($definition['profile']['uri'] ?? null) !== null
+            && Strings::trimOrNull($definition['profile']['uri'] ?? null) === Strings::trimOrNull($profile['uri'] ?? null);
     }
 
     /**
@@ -708,24 +709,6 @@ class RtspStreamDiagnosticsService
         @chmod($absolutePreviewPath, 0664);
     }
 
-    private function injectCredentials(string $uri, ?string $username, ?string $password): string
-    {
-        CameraUrl::assertRtsp($uri);
-        $parts = parse_url($uri);
-
-        if (! is_array($parts) || isset($parts['user']) || $username === null || $username === '' || $password === null || $password === '') {
-            return $uri;
-        }
-
-        $authority = rawurlencode($username).':'.rawurlencode($password).'@'.$parts['host'];
-
-        if (isset($parts['port'])) {
-            $authority .= ':'.$parts['port'];
-        }
-
-        return ($parts['scheme'] ?? 'rtsp').'://'.$authority.($parts['path'] ?? '').(isset($parts['query']) ? '?'.$parts['query'] : '');
-    }
-
     private function summarizeProcessFailure(Process $process, string $fallback = 'Unable to inspect the RTSP stream.'): string
     {
         $message = trim($process->getErrorOutput() ?: $process->getOutput());
@@ -753,16 +736,5 @@ class RtspStreamDiagnosticsService
             '$1',
             $message,
         ) ?? $message;
-    }
-
-    private function stringOrNull(mixed $value): ?string
-    {
-        if (! is_string($value)) {
-            return null;
-        }
-
-        $trimmed = trim($value);
-
-        return $trimmed === '' ? null : $trimmed;
     }
 }

@@ -4,15 +4,57 @@ namespace App\Services;
 
 use App\Models\Camera;
 use App\Models\CameraRecording;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
 class RecordingTimelineReviewService
 {
+    private const TIMELINE_COLUMNS = [
+        'id',
+        'camera_id',
+        'capture_mode',
+        'status',
+        'scheduled_for',
+        'started_at',
+        'ended_at',
+        'relative_path',
+        'file_size_bytes',
+        'message',
+    ];
+
     public function __construct(
         private readonly ApplicationSettingsService $settings,
         private readonly RecordingReviewAssetService $reviewAssets,
     ) {}
+
+    public function recordedSegments(Carbon $start, Carbon $end): Builder
+    {
+        return $this->inWindow($start, $end)
+            ->with('analysisLabels')
+            ->select(self::TIMELINE_COLUMNS)
+            ->where('status', CameraRecording::STATUS_RECORDED)
+            ->whereNotNull('relative_path');
+    }
+
+    public function inWindow(Carbon $start, Carbon $end): Builder
+    {
+        return CameraRecording::query()->where(function (Builder $windowQuery) use ($start, $end): void {
+            $windowQuery
+                ->where(function (Builder $scheduledQuery) use ($start, $end): void {
+                    $scheduledQuery
+                        ->where('scheduled_for', '>=', $start)
+                        ->where('scheduled_for', '<', $end);
+                })
+                ->orWhere(function (Builder $boundedQuery) use ($start, $end): void {
+                    $boundedQuery
+                        ->whereNotNull('started_at')
+                        ->whereNotNull('ended_at')
+                        ->where('started_at', '<', $end)
+                        ->where('ended_at', '>', $start);
+                });
+        });
+    }
 
     /**
      * @param  Collection<int, Camera>  $selectedCameras
@@ -23,8 +65,6 @@ class RecordingTimelineReviewService
         Collection $selectedCameras,
         Collection $reviewRecordings,
         Carbon $focusAt,
-        Carbon $reviewWindowStart,
-        Carbon $reviewWindowEnd,
     ): Collection {
         $recordingsByCamera = $reviewRecordings
             ->filter(fn (mixed $recording): bool => $recording instanceof CameraRecording)
@@ -39,6 +79,7 @@ class RecordingTimelineReviewService
             $selectedRecording = $this->selectRecordingForFocus($cameraRecordings, $focusAt);
             $latestRecording = $cameraRecordings->last();
             $cameraPreview = $this->cameraPreviewImage($camera);
+            $latestTime = $this->recordingTimeLabel($latestRecording);
 
             return [
                 'cameraId' => (int) $camera->getKey(),
@@ -49,12 +90,12 @@ class RecordingTimelineReviewService
                 'rowSpan' => 1,
                 'segmentCount' => $cameraRecordings->count(),
                 'hasFocusSegment' => $selectedRecording instanceof CameraRecording,
-                'latestRecordingLabel' => $this->recordingTimeLabel($latestRecording),
+                'latestRecordingLabel' => $latestTime,
                 'cameraPreviewAlt' => $cameraPreview['alt'],
                 'cameraPreviewAvailable' => $cameraPreview['available'],
                 'cameraPreviewUrl' => $cameraPreview['url'],
                 'previewThumbnailUrl' => $cameraPreview['url'],
-                'previewTimeLabel' => $this->recordingTimeLabel($latestRecording),
+                'previewTimeLabel' => $latestTime,
             ];
         })->values();
     }
@@ -135,7 +176,7 @@ class RecordingTimelineReviewService
         $modeLabel = $recording->capture_mode === Camera::RECORDING_MODE_MOTION ? 'Movement clip' : 'Continuous clip';
         $durationSeconds = is_numeric($timelineAssets['duration_seconds'] ?? null)
             ? max(1, (int) $timelineAssets['duration_seconds'])
-            : ($this->durationSeconds($recording) ?? max(1, $recordingStart->diffInSeconds($recordingEnd)));
+            : ($recording->durationSeconds() ?? max(1, $recordingStart->diffInSeconds($recordingEnd)));
         $thumbnailFrameIndex = $this->thumbnailFrameIndex($durationSeconds, $scrubSprite);
         $scrubSpriteUrl = $this->timelineScrubSpriteUrl($recording, $scrubSprite);
         $thumbnailSpriteUrl = $this->timelineThumbnailSpriteUrl($recording, $scrubSpriteUrl);
@@ -282,7 +323,7 @@ class RecordingTimelineReviewService
         return [$recordingStart, $recordingEnd];
     }
 
-    public function timeRangeContainsFocus(Carbon $rangeStart, Carbon $rangeEnd, Carbon $focusAt): bool
+    private function timeRangeContainsFocus(Carbon $rangeStart, Carbon $rangeEnd, Carbon $focusAt): bool
     {
         if ($rangeEnd->lessThanOrEqualTo($rangeStart)) {
             return $focusAt->equalTo($rangeStart);
@@ -311,15 +352,6 @@ class RecordingTimelineReviewService
         $secondsWithinHour = ($displayMoment->minute * 60) + $displayMoment->second;
 
         return $elapsedWholeHours + ($secondsWithinHour / 3600);
-    }
-
-    private function durationSeconds(CameraRecording $recording): ?int
-    {
-        if (! $recording->started_at instanceof Carbon || ! $recording->ended_at instanceof Carbon) {
-            return null;
-        }
-
-        return max(0, $recording->started_at->diffInSeconds($recording->ended_at));
     }
 
     /**

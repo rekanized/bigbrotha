@@ -7,10 +7,12 @@ use App\Jobs\ProcessCameraRecordingJob;
 use App\Models\Camera;
 use App\Models\CameraMotionState;
 use App\Models\CameraRecording;
+use App\Services\Concerns\BuildsPlaybackVideo;
 use App\Services\Concerns\ResolvesConfiguredBinaries;
 use App\Services\Relay\MediaMtxPathNamer;
 use App\Support\CameraUrl;
 use App\Support\Logging\SensitiveDataRedactor;
+use App\Support\Strings;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
@@ -28,7 +30,7 @@ use Throwable;
 
 class CameraRecordingService
 {
-    use ResolvesConfiguredBinaries;
+    use BuildsPlaybackVideo, ResolvesConfiguredBinaries;
 
     private const MISSING_STORAGE_RECONCILE_MESSAGE = 'Saved recording file is missing from active storage. Marked failed by the hourly maintenance pass.';
 
@@ -88,7 +90,7 @@ class CameraRecordingService
         );
     }
 
-    public function motionMaxStitchedSeconds(?Camera $camera = null): int
+    private function motionMaxStitchedSeconds(): int
     {
         return max(60, (int) config('recording.motion.max_stitched_seconds', 180));
     }
@@ -119,28 +121,6 @@ class CameraRecordingService
     public function continuityToleranceSeconds(): int
     {
         return max(1, min(10, (int) floor($this->segmentDurationSeconds() / 6)));
-    }
-
-    public function isMotionRecordingActive(Camera|int $camera): bool
-    {
-        $cameraId = $camera instanceof Camera ? (int) $camera->getKey() : (int) $camera;
-
-        return CameraMotionState::query()
-            ->where('camera_id', $cameraId)
-            ->whereNotNull('active_recording_id')
-            ->exists()
-            || Cache::has($this->motionRecordingCacheKey($camera));
-    }
-
-    public function hasPendingMotionRecording(Camera|int $camera): bool
-    {
-        $cameraId = $camera instanceof Camera ? (int) $camera->getKey() : (int) $camera;
-
-        return CameraRecording::query()
-            ->where('camera_id', $cameraId)
-            ->where('capture_mode', Camera::RECORDING_MODE_MOTION)
-            ->whereIn('status', CameraRecording::pendingStatuses())
-            ->exists();
     }
 
     public function dispatchRecording(CameraRecording $recording, string $message): bool
@@ -304,13 +284,13 @@ class CameraRecordingService
         $selectedIndex = $profileIndex;
 
         if (is_int($selectedIndex) && isset($profiles[$selectedIndex]) && is_array($profiles[$selectedIndex])) {
-            $uri = $this->stringOrNull($profiles[$selectedIndex]['uri'] ?? null);
+            $uri = Strings::trimOrNull($profiles[$selectedIndex]['uri'] ?? null);
 
             if ($uri !== null) {
                 return [
                     'index' => $selectedIndex,
                     'profile' => $profiles[$selectedIndex],
-                    'authenticated_uri' => $this->injectCredentials($uri, $camera->username, $camera->password),
+                    'authenticated_uri' => CameraUrl::withRtspCredentials($uri, $camera->username, $camera->password),
                     'transport' => $this->transport($camera),
                 ];
             }
@@ -324,7 +304,7 @@ class CameraRecordingService
                     continue;
                 }
 
-                $uri = $this->stringOrNull($profile['uri'] ?? null);
+                $uri = Strings::trimOrNull($profile['uri'] ?? null);
 
                 if ($uri === null) {
                     continue;
@@ -333,7 +313,7 @@ class CameraRecordingService
                 return [
                     'index' => $index,
                     'profile' => $profile,
-                    'authenticated_uri' => $this->injectCredentials($uri, $camera->username, $camera->password),
+                    'authenticated_uri' => CameraUrl::withRtspCredentials($uri, $camera->username, $camera->password),
                     'transport' => $this->transport($camera),
                 ];
             }
@@ -348,7 +328,7 @@ class CameraRecordingService
                         'uri' => $endpoint,
                         'path' => $configuredPath,
                     ],
-                    'authenticated_uri' => $this->injectCredentials($endpoint, $camera->username, $camera->password),
+                    'authenticated_uri' => CameraUrl::withRtspCredentials($endpoint, $camera->username, $camera->password),
                     'transport' => $this->transport($camera),
                 ];
             }
@@ -359,13 +339,13 @@ class CameraRecordingService
             : null;
 
         if ($legacySelectedIndex !== null && isset($profiles[$legacySelectedIndex]) && is_array($profiles[$legacySelectedIndex])) {
-            $uri = $this->stringOrNull($profiles[$legacySelectedIndex]['uri'] ?? null);
+            $uri = Strings::trimOrNull($profiles[$legacySelectedIndex]['uri'] ?? null);
 
             if ($uri !== null) {
                 return [
                     'index' => $legacySelectedIndex,
                     'profile' => $profiles[$legacySelectedIndex],
-                    'authenticated_uri' => $this->injectCredentials($uri, $camera->username, $camera->password),
+                    'authenticated_uri' => CameraUrl::withRtspCredentials($uri, $camera->username, $camera->password),
                     'transport' => $this->transport($camera),
                 ];
             }
@@ -408,52 +388,15 @@ class CameraRecordingService
      */
     private function profileMatchesConfiguredRtspPath(?string $configuredPath, ?string $configuredEndpoint, array $profile): bool
     {
-        $profilePath = $this->profileRtspPath($profile);
+        $profilePath = CameraUrl::profileRtspPath($profile);
 
         if ($configuredPath !== null && $profilePath !== null && $configuredPath === $profilePath) {
             return true;
         }
 
-        $profileUri = $this->stringOrNull($profile['uri'] ?? null);
+        $profileUri = Strings::trimOrNull($profile['uri'] ?? null);
 
         return $configuredEndpoint !== null && $profileUri !== null && $configuredEndpoint === $profileUri;
-    }
-
-    /**
-     * @param  array<string, string|null>  $profile
-     */
-    private function profileRtspPath(array $profile): ?string
-    {
-        $savedPath = $this->stringOrNull($profile['path'] ?? null);
-
-        if ($savedPath !== null) {
-            return $savedPath;
-        }
-
-        $uri = $this->stringOrNull($profile['uri'] ?? null);
-
-        if ($uri === null) {
-            return null;
-        }
-
-        $parts = parse_url($uri);
-
-        if (! is_array($parts)) {
-            return null;
-        }
-
-        $path = (string) ($parts['path'] ?? '');
-        $query = isset($parts['query']) ? '?'.$parts['query'] : '';
-
-        return $path !== '' || $query !== '' ? $path.$query : null;
-    }
-
-    /**
-     * @return array{detected: bool, activity_ratio: float, changed_pixels: int, selected_pixels: int, frame_count: int}
-     */
-    public function detectMotion(Camera $camera, array $source): array
-    {
-        return $this->motionDetector->detect($camera, $source);
     }
 
     /**
@@ -1641,7 +1584,7 @@ class CameraRecordingService
             return null;
         }
 
-        $maximumWindowEnd = $windowStart->copy()->addSeconds($this->motionMaxStitchedSeconds($camera));
+        $maximumWindowEnd = $windowStart->copy()->addSeconds($this->motionMaxStitchedSeconds());
 
         return $segmentStartedAt->greaterThanOrEqualTo($maximumWindowEnd)
             ? $segmentStartedAt->copy()->utc()->startOfSecond()
@@ -1904,7 +1847,7 @@ class CameraRecordingService
         return [
             'index' => $source['index'],
             'profile' => $source['profile'],
-            'authenticated_uri' => $this->injectCredentials($baseUri, $readerUser, $readerPass),
+            'authenticated_uri' => CameraUrl::withRtspCredentials($baseUri, $readerUser, $readerPass),
             'transport' => 'tcp',
         ];
     }
@@ -1962,7 +1905,7 @@ class CameraRecordingService
             $fpsMode !== '' ? $fpsMode : 'passthrough',
             '-avoid_negative_ts',
             $avoidNegativeTs !== '' ? $avoidNegativeTs : 'make_zero',
-            ...$this->playbackVideoArguments($absolutePath),
+            ...$this->playbackVideoArguments($absolutePath, (int) config('mediamtx.transcode.gop', 30)),
             '-c:a',
             'aac',
             '-b:a',
@@ -2015,7 +1958,7 @@ class CameraRecordingService
             $fpsMode !== '' ? $fpsMode : 'passthrough',
             '-avoid_negative_ts',
             $avoidNegativeTs !== '' ? $avoidNegativeTs : 'make_zero',
-            ...$this->playbackVideoArguments($absolutePath),
+            ...$this->playbackVideoArguments($absolutePath, (int) config('mediamtx.transcode.gop', 30)),
             '-c:a',
             'aac',
             '-b:a',
@@ -2037,153 +1980,15 @@ class CameraRecordingService
         return Str::slug($recording->camera?->name ?: 'camera-recording').'-'.($recording->scheduled_for?->format('Ymd_His') ?? 'segment').'.mp4';
     }
 
-    /**
-     * @return array<int, string>
-     */
-    private function playbackVideoArguments(string $absolutePath): array
-    {
-        if ($this->canCopyPlaybackVideo($absolutePath)) {
-            return [
-                '-c:v',
-                'copy',
-                '-copyinkf',
-            ];
-        }
-
-        $outputFps = max(10, (int) config('recording.review_assets.playback_fps', 20));
-        $gop = max((int) config('mediamtx.transcode.gop', 30), $outputFps * 2);
-
-        return [
-            '-vf',
-            'fps='.$outputFps.',setsar=1',
-            '-fps_mode',
-            'cfr',
-            '-c:v',
-            'libx264',
-            '-preset',
-            (string) config('recording.review_assets.playback_preset', 'medium'),
-            '-profile:v',
-            'main',
-            '-level:v',
-            '4.0',
-            '-pix_fmt',
-            'yuv420p',
-            '-crf',
-            (string) max(18, (int) config('recording.review_assets.playback_video_crf', 26)),
-            '-maxrate',
-            (string) config('recording.review_assets.playback_video_max_bitrate', '1500k'),
-            '-bufsize',
-            (string) config('recording.review_assets.playback_video_buffer_size', '3000k'),
-            '-x264-params',
-            'nal-hrd=vbr:force-cfr=1',
-            '-g',
-            (string) $gop,
-            '-keyint_min',
-            (string) $gop,
-            '-sc_threshold',
-            '0',
-        ];
-    }
-
     private function canCopyPlaybackVideo(string $absolutePath): bool
     {
-        return in_array($this->recordingVideoCodec($absolutePath), ['h264', 'h.264'], true)
+        return in_array($this->recordingStreamCodec($absolutePath, 'v:0'), ['h264', 'h.264'], true)
             && $this->recordingVideoDtsAreStrictlyIncreasing($absolutePath);
-    }
-
-    private function recordingVideoDtsAreStrictlyIncreasing(string $absolutePath): bool
-    {
-        $ffprobeBinary = $this->resolveBinary(config('ffmpeg.ffprobe.binaries', []));
-
-        if ($ffprobeBinary === null || ! is_file($absolutePath)) {
-            return false;
-        }
-
-        try {
-            $process = new Process([
-                $ffprobeBinary,
-                '-v',
-                'error',
-                '-select_streams',
-                'v:0',
-                '-show_entries',
-                'packet=dts',
-                '-of',
-                'csv=p=0',
-                $absolutePath,
-            ]);
-            $process->setTimeout(10);
-            $process->run();
-
-            if (! $process->isSuccessful()) {
-                return false;
-            }
-
-            $previousDts = null;
-            $packetCount = 0;
-
-            foreach (preg_split('/\R/', trim($process->getOutput())) ?: [] as $value) {
-                $value = trim($value);
-
-                if ($value === '' || preg_match('/^-?\d+$/', $value) !== 1) {
-                    return false;
-                }
-
-                $dts = (int) $value;
-
-                if ($previousDts !== null && $dts <= $previousDts) {
-                    return false;
-                }
-
-                $previousDts = $dts;
-                $packetCount++;
-            }
-
-            return $packetCount >= 2;
-        } catch (Throwable) {
-            return false;
-        }
     }
 
     private function shouldServeRecordingDirectly(?string $relativePath): bool
     {
         return strtolower((string) pathinfo((string) $relativePath, PATHINFO_EXTENSION)) === 'mp4';
-    }
-
-    private function recordingVideoCodec(string $absolutePath): ?string
-    {
-        $ffprobeBinary = $this->resolveBinary(config('ffmpeg.ffprobe.binaries', []));
-
-        if ($ffprobeBinary === null || ! is_file($absolutePath)) {
-            return null;
-        }
-
-        try {
-            $process = new Process([
-                $ffprobeBinary,
-                '-v',
-                'error',
-                '-select_streams',
-                'v:0',
-                '-show_entries',
-                'stream=codec_name',
-                '-of',
-                'default=noprint_wrappers=1:nokey=1',
-                $absolutePath,
-            ]);
-            $process->setTimeout(5);
-            $process->run();
-
-            if (! $process->isSuccessful()) {
-                return null;
-            }
-
-            $codec = strtolower(trim($process->getOutput()));
-
-            return $codec !== '' ? $codec : null;
-        } catch (Throwable) {
-            return null;
-        }
     }
 
     private function bufferedPlaybackAbsolutePath(CameraRecording $recording): string
@@ -2304,13 +2109,6 @@ class CameraRecordingService
         return $temporaryDirectory.'/motion-recordings/'.$recording->getKey().'-'.Str::uuid();
     }
 
-    private function motionRecordingCacheKey(Camera|int $camera): string
-    {
-        $cameraId = $camera instanceof Camera ? (int) $camera->getKey() : (int) $camera;
-
-        return 'camera-recordings:motion-event:camera:'.$cameraId;
-    }
-
     /**
      * @param  array<string, mixed>  $context
      */
@@ -2337,37 +2135,6 @@ class CameraRecordingService
             && $recording->relative_path === null
             && $recording->status !== CameraRecording::STATUS_RECORDED
             && ! $this->motionStateOwnsRecording($recording);
-    }
-
-    private function acquireMotionRecordingState(Camera|int $camera, int $recordingId): bool
-    {
-        $cacheKey = $this->motionRecordingCacheKey($camera);
-        $seconds = $this->motionPipelineTimeoutSeconds() + 30;
-        $payload = [
-            'recording_id' => $recordingId,
-            'expires_at' => now()->utc()->addSeconds($this->motionPipelineTimeoutSeconds())->toIso8601String(),
-        ];
-
-        $existing = Cache::get($cacheKey);
-
-        if (is_array($existing) && (int) ($existing['recording_id'] ?? 0) === $recordingId) {
-            Cache::put($cacheKey, $payload, $seconds);
-
-            return true;
-        }
-
-        return Cache::add($cacheKey, $payload, $seconds);
-    }
-
-    private function releaseMotionRecordingState(Camera|int $camera, int $recordingId): void
-    {
-        $payload = Cache::get($this->motionRecordingCacheKey($camera));
-
-        if (! is_array($payload) || (int) ($payload['recording_id'] ?? 0) !== $recordingId) {
-            return;
-        }
-
-        Cache::forget($this->motionRecordingCacheKey($camera));
     }
 
     private function playbackTimeoutSeconds(CameraRecording $recording): int
@@ -2618,24 +2385,6 @@ class CameraRecordingService
         }
     }
 
-    private function injectCredentials(string $uri, ?string $username, ?string $password): string
-    {
-        CameraUrl::assertRtsp($uri);
-        $parts = parse_url($uri);
-
-        if (! is_array($parts) || isset($parts['user']) || $username === null || $username === '' || $password === null || $password === '') {
-            return $uri;
-        }
-
-        $authority = rawurlencode($username).':'.rawurlencode($password).'@'.$parts['host'];
-
-        if (isset($parts['port'])) {
-            $authority .= ':'.$parts['port'];
-        }
-
-        return ($parts['scheme'] ?? 'rtsp').'://'.$authority.($parts['path'] ?? '').(isset($parts['query']) ? '?'.$parts['query'] : '');
-    }
-
     private function summarizeProcessFailure(Process $process, string $fallback): string
     {
         $message = trim($process->getErrorOutput() ?: $process->getOutput());
@@ -2681,16 +2430,5 @@ class CameraRecordingService
         } catch (Throwable) {
             // Reporting cannot be allowed to break the recording pipeline.
         }
-    }
-
-    private function stringOrNull(mixed $value): ?string
-    {
-        if (! is_string($value)) {
-            return null;
-        }
-
-        $trimmed = trim($value);
-
-        return $trimmed === '' ? null : $trimmed;
     }
 }

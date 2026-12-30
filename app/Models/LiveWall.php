@@ -24,14 +24,7 @@ class LiveWall extends Model
             ->orderBy('id');
     }
 
-    public function enabledTiles(): HasMany
-    {
-        return $this->tiles()->where('is_enabled', true);
-    }
-
     /**
-     * Get the attributes that should be cast.
-     *
      * @return array<string, string>
      */
     protected function casts(): array

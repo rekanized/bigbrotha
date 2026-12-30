@@ -89,40 +89,6 @@ class RecordingMotionMaskService
     }
 
     /**
-     * @param  array<int, int>  $bits
-     * @return array{version: int, grid_width: int, grid_height: int, selected_pixels: int, runs: array<int, array{0: int, 1: int}>}
-     */
-    public function maskFromBits(array $bits, int $gridWidth, int $gridHeight): array
-    {
-        $width = $this->normalizedDimension($gridWidth, $this->defaultGridWidth());
-        $height = $this->normalizedDimension($gridHeight, $this->defaultGridHeight());
-        $expectedPixels = $width * $height;
-        $runs = [];
-        $runStart = null;
-
-        for ($index = 0; $index < $expectedPixels; $index++) {
-            $isSelected = (int) ($bits[$index] ?? 0) === 1;
-
-            if ($isSelected && $runStart === null) {
-                $runStart = $index;
-
-                continue;
-            }
-
-            if (! $isSelected && $runStart !== null) {
-                $runs[] = [$runStart, $index - 1];
-                $runStart = null;
-            }
-        }
-
-        if ($runStart !== null) {
-            $runs[] = [$runStart, $expectedPixels - 1];
-        }
-
-        return $this->buildMask($width, $height, $runs);
-    }
-
-    /**
      * @param  array<string, mixed>  $mask
      * @return array{x: int, y: int, width: int, height: int}
      */

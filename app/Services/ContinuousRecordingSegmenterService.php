@@ -5,7 +5,7 @@ namespace App\Services;
 use App\Jobs\GenerateRecordingReviewAssetsJob;
 use App\Models\Camera;
 use App\Models\CameraRecording;
-use App\Services\Concerns\ResolvesConfiguredBinaries;
+use App\Services\Concerns\ManagesRecordingProcesses;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
@@ -17,7 +17,11 @@ use Throwable;
 
 class ContinuousRecordingSegmenterService
 {
-    use ResolvesConfiguredBinaries;
+    use ManagesRecordingProcesses;
+
+    private const MODE = Camera::RECORDING_MODE_CONTINUOUS;
+
+    private const PROCESS_PATTERN = '#/cameras/(\d+)/recordings/%Y%m%d_%H%M%S-[^\s]+\.[^\s]+#';
 
     public function __construct(
         private readonly CameraStorageService $storage,
@@ -116,7 +120,7 @@ class ContinuousRecordingSegmenterService
             if ($camera instanceof Camera
                 && $camera->is_enabled
                 && $camera->supports_rtsp
-                && $camera->recording_mode === Camera::RECORDING_MODE_CONTINUOUS) {
+                && $camera->recording_mode === self::MODE) {
                 continue;
             }
 
@@ -132,62 +136,6 @@ class ContinuousRecordingSegmenterService
         }
 
         return $stopped;
-    }
-
-    public function stop(Camera $camera): bool
-    {
-        $pids = array_values(array_unique(array_filter([
-            $this->pid($camera),
-            ...$this->matchingPids($camera),
-        ])));
-
-        foreach ($pids as $pid) {
-            try {
-                $process = new Process(['sh', '-lc', 'kill '.(int) $pid.' >/dev/null 2>&1 || true']);
-                $process->setTimeout(10);
-                $process->run();
-            } catch (Throwable $exception) {
-                Log::warning('Unable to stop a continuous recording segmenter process.', [
-                    'camera_id' => $camera->getKey(),
-                    'pid' => $pid,
-                    'error' => $exception->getMessage(),
-                ]);
-            }
-        }
-
-        File::delete([
-            $this->pidPath($camera),
-            $this->metaPath($camera),
-        ]);
-
-        return $pids !== [];
-    }
-
-    /**
-     * @param  array{index: int|null, profile: array<string, string|null>, authenticated_uri: string, transport: string}|null  $source
-     */
-    public function isRunning(Camera $camera, ?array $source = null): bool
-    {
-        $pid = $this->pid($camera);
-
-        if ($pid === null) {
-            return false;
-        }
-
-        if (! $this->processMatchesExpectedInstance($camera, $pid)) {
-            File::delete($this->pidPath($camera));
-
-            return false;
-        }
-
-        if ($source === null) {
-            return true;
-        }
-
-        $meta = $this->meta($camera);
-
-        return is_array($meta)
-            && hash_equals((string) ($meta['source_signature'] ?? ''), $this->sourceSignature($source));
     }
 
     /**
@@ -212,21 +160,6 @@ class ContinuousRecordingSegmenterService
     private function runtimeDirectory(): string
     {
         return rtrim((string) config('recording.continuous.runtime_dir', storage_path('app/private/continuous-recorders')), '/');
-    }
-
-    private function pidPath(Camera $camera): string
-    {
-        return $this->runtimeDirectory().'/camera-'.(int) $camera->getKey().'.pid';
-    }
-
-    private function metaPath(Camera $camera): string
-    {
-        return $this->runtimeDirectory().'/camera-'.(int) $camera->getKey().'.json';
-    }
-
-    private function logPath(Camera $camera): string
-    {
-        return $this->runtimeDirectory().'/camera-'.(int) $camera->getKey().'.log';
     }
 
     private function recordingDirectory(Camera $camera): string
@@ -382,241 +315,6 @@ class ContinuousRecordingSegmenterService
         ];
     }
 
-    private function pid(Camera $camera): ?int
-    {
-        $pidPath = $this->pidPath($camera);
-
-        if (is_file($pidPath)) {
-            $pid = (int) trim((string) file_get_contents($pidPath));
-
-            if ($pid > 0 && $this->processMatchesExpectedInstance($camera, $pid)) {
-                return $pid;
-            }
-        }
-
-        $matchingPids = $this->matchingPids($camera);
-
-        if ($matchingPids === []) {
-            File::delete($pidPath);
-
-            return null;
-        }
-
-        $pid = $matchingPids[0];
-        File::ensureDirectoryExists($this->runtimeDirectory());
-        File::put($pidPath, (string) $pid);
-
-        return $pid > 0 ? $pid : null;
-    }
-
-    private function meta(Camera $camera): ?array
-    {
-        $metaPath = $this->metaPath($camera);
-
-        if (! is_file($metaPath)) {
-            return null;
-        }
-
-        $contents = file_get_contents($metaPath);
-
-        if (! is_string($contents) || trim($contents) === '') {
-            return null;
-        }
-
-        $decoded = json_decode($contents, true);
-
-        return is_array($decoded) ? $decoded : null;
-    }
-
-    private function processMatchesExpectedInstance(Camera $camera, int $pid): bool
-    {
-        $args = $this->readProcessArgs($pid);
-
-        if ($args === null) {
-            return false;
-        }
-
-        return $this->processArgsMatchExpectedInstance($camera, $args)
-            && $this->processIsRunning($pid);
-    }
-
-    private function processArgsMatchExpectedInstance(Camera $camera, string $args): bool
-    {
-        return str_contains($args, (string) ($this->ffmpegBinary() ?? 'ffmpeg'))
-            && str_contains($args, $this->outputPattern($camera));
-    }
-
-    /**
-     * @return array<int>
-     */
-    private function matchingPids(Camera $camera): array
-    {
-        $process = new Process(['ps', '-eo', 'pid=,args=']);
-        $process->setTimeout(3);
-        $process->run();
-
-        if (! $process->isSuccessful()) {
-            return [];
-        }
-
-        $pids = [];
-
-        foreach (preg_split('/\R/', trim($process->getOutput())) as $line) {
-            if (! is_string($line) || trim($line) === '') {
-                continue;
-            }
-
-            [$pid, $args] = array_pad(preg_split('/\s+/', trim($line), 2), 2, null);
-            $resolvedPid = (int) ($pid ?? 0);
-
-            if ($resolvedPid < 1 || ! is_string($args)) {
-                continue;
-            }
-
-            if (! $this->processArgsMatchExpectedInstance($camera, $args)
-                || ! $this->processIsRunning($resolvedPid)) {
-                continue;
-            }
-
-            $pids[] = $resolvedPid;
-        }
-
-        sort($pids);
-
-        return array_values(array_unique($pids));
-    }
-
-    private function collapseDuplicateProcesses(Camera $camera): void
-    {
-        $matchingPids = $this->matchingPids($camera);
-
-        if ($matchingPids === []) {
-            File::delete($this->pidPath($camera));
-
-            return;
-        }
-
-        $primaryPid = $matchingPids[0];
-        $pidFromFile = is_file($this->pidPath($camera)) ? (int) trim((string) file_get_contents($this->pidPath($camera))) : 0;
-
-        if ($pidFromFile > 0 && in_array($pidFromFile, $matchingPids, true)) {
-            $primaryPid = $pidFromFile;
-        }
-
-        foreach ($matchingPids as $pid) {
-            if ($pid === $primaryPid) {
-                continue;
-            }
-
-            try {
-                $process = new Process(['sh', '-lc', 'kill '.(int) $pid.' >/dev/null 2>&1 || true']);
-                $process->setTimeout(10);
-                $process->run();
-            } catch (Throwable $exception) {
-                Log::warning('Unable to stop a duplicate continuous recording segmenter process.', [
-                    'camera_id' => $camera->getKey(),
-                    'pid' => $pid,
-                    'error' => $exception->getMessage(),
-                ]);
-            }
-        }
-
-        File::ensureDirectoryExists($this->runtimeDirectory());
-        File::put($this->pidPath($camera), (string) $primaryPid);
-    }
-
-    /**
-     * @return array<int>
-     */
-    private function runningCameraIds(): array
-    {
-        $process = new Process(['ps', '-eo', 'args=']);
-        $process->setTimeout(3);
-        $process->run();
-
-        if (! $process->isSuccessful()) {
-            return [];
-        }
-
-        $cameraIds = [];
-
-        foreach (preg_split('/\R/', trim($process->getOutput())) as $args) {
-            if (! is_string($args) || trim($args) === '') {
-                continue;
-            }
-
-            if (! preg_match('#/cameras/(\d+)/recordings/%Y%m%d_%H%M%S-[^\s]+\.[^\s]+#', $args, $matches)) {
-                continue;
-            }
-
-            $cameraIds[] = (int) $matches[1];
-        }
-
-        sort($cameraIds);
-
-        return array_values(array_unique($cameraIds));
-    }
-
-    private function processIsRunning(int $pid): bool
-    {
-        if ($pid < 1) {
-            return false;
-        }
-
-        if (function_exists('posix_kill')) {
-            if (@posix_kill($pid, 0)) {
-                return true;
-            }
-
-            if (posix_get_last_error() === 1) {
-                return true;
-            }
-
-            return false;
-        }
-
-        return is_dir('/proc/'.$pid);
-    }
-
-    private function syncLockKey(Camera $camera): string
-    {
-        return 'camera-recordings:continuous-segmenter:'.(int) $camera->getKey();
-    }
-
-    private function syncLockSeconds(): int
-    {
-        return max(15, min(180, (int) config('recording.lock_seconds', 180)));
-    }
-
-    private function readProcessArgs(int $pid): ?string
-    {
-        if ($pid < 1) {
-            return null;
-        }
-
-        $procPath = '/proc/'.$pid.'/cmdline';
-
-        if (is_file($procPath) && is_readable($procPath)) {
-            $contents = file_get_contents($procPath);
-
-            if (is_string($contents) && $contents !== '') {
-                return str_replace("\0", ' ', trim($contents));
-            }
-        }
-
-        $process = new Process(['ps', '-p', (string) $pid, '-o', 'args=']);
-        $process->setTimeout(2);
-        $process->run();
-
-        if (! $process->isSuccessful()) {
-            return null;
-        }
-
-        $args = trim($process->getOutput());
-
-        return $args !== '' ? $args : null;
-    }
-
     /**
      * @param  array{index: int|null, profile: array<string, string|null>, authenticated_uri: string, transport: string}  $source
      */
@@ -634,33 +332,11 @@ class ContinuousRecordingSegmenterService
         ], JSON_THROW_ON_ERROR));
     }
 
-    /**
-     * @param  array<int, string>  $command
-     */
-    private function shellJoin(array $command): string
-    {
-        return implode(' ', array_map(static fn (string $argument): string => escapeshellarg($argument), $command));
-    }
-
     private function segmentTimeDelta(): string
     {
         $value = max(0, (float) config('recording.continuous.segment_time_delta', 0.05));
 
         return rtrim(rtrim(number_format($value, 3, '.', ''), '0'), '.');
-    }
-
-    private function segmentFormat(): string
-    {
-        return match (strtolower(trim((string) config('recording.extension', 'mkv')))) {
-            'mkv' => 'matroska',
-            'mp4' => 'mp4',
-            default => 'matroska',
-        };
-    }
-
-    private function ffmpegBinary(): ?string
-    {
-        return $this->resolveBinary(config('ffmpeg.ffmpeg.binaries', []));
     }
 
     private function ffprobeBinary(): ?string

@@ -88,5 +88,4 @@ host for both source revisions. Compare result hashes as well as timings. To
 measure the CLI optimizer separately, run the first script with
 `php -d opcache.enable_cli=1`; this does not change deployment configuration.
 These are component measurements, not end-to-end application latency or process
-RSS. See [the PHP 8.5 review](../../docs/php85-performance-review.md) for the
-measured results and the wider validation performed.
+RSS.

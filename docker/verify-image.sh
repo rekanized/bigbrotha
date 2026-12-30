@@ -28,14 +28,19 @@ docker run --rm --entrypoint sh "$1" -lc '
         test ! -e /app/.docker-state
         test ! -e /app/auth.json
         test -x /usr/local/bin/mediamtx
-        command -v ffmpeg >/dev/null
-        command -v ffprobe >/dev/null
+        ffmpeg -version >/dev/null
+        ffprobe -version >/dev/null
         command -v nginx >/dev/null
         command -v smbclient >/dev/null
         command -v supervisord >/dev/null
-        ! command -v composer >/dev/null
-        ! command -v gcc >/dev/null
-        ! command -v make >/dev/null
+        for tool in composer gcc make git; do
+            if command -v "$tool" >/dev/null; then
+                echo "Unexpected development tool: $tool" >&2
+                exit 1
+            fi
+        done
+        test ! -d /app/vendor/icewind/smb/.git
+        test ! -d /app/vendor/icewind/streams/.git
         test -f /etc/nginx/nginx.conf
         test -f /usr/local/etc/php-fpm.d/zz-production.conf
         test -f /etc/supervisor/app.conf

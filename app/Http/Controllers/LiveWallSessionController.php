@@ -52,7 +52,7 @@ class LiveWallSessionController extends Controller
                 'path' => $path,
             ],
             'whep_url' => $whepUrl,
-            'reader_url' => $relayConfig->browserReaderUrlForPath($path, $request),
+            'reader_url' => $relayConfig->browserReaderUrl(),
             'access_token' => $accessTokenService->issueReadToken($request->user(), $path),
             'expires_in' => $accessTokenService->ttl(),
             'stream' => $relayConfig->browserCompatibleStreamFormat(),

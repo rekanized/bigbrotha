@@ -13,7 +13,7 @@ IMAGE_TAG="${IMAGE_TAG:-$DEFAULT_TAG}"
 PUBLISH_LATEST="${PUBLISH_LATEST:-true}"
 PUSH_IMAGES="${PUSH_IMAGES:-true}"
 BUILD_DATE="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-BUILD_FLAGS="${BUILD_FLAGS:---pull --no-cache}"
+BUILD_FLAGS="${BUILD_FLAGS:---pull}"
 TEST_TIMEOUT_SECONDS="${TEST_TIMEOUT_SECONDS:-300}"
 
 APP_IMAGE="$USERNAME/bigbrotha-app:$IMAGE_TAG"
@@ -36,11 +36,6 @@ validate_repo_root() {
         echo "Unable to locate the BigBrotha repository root." >&2
         exit 1
     fi
-}
-
-validate_app_image() {
-    echo "Validating app image contents..."
-    ./docker/verify-image.sh "$APP_IMAGE"
 }
 
 push_and_verify() {
@@ -80,7 +75,7 @@ sh tests/Docker/compose.test.sh
 echo "Building and running the release test image..."
 # BUILD_FLAGS intentionally supports multiple Docker CLI flags.
 # shellcheck disable=SC2086
-docker build $BUILD_FLAGS \
+docker build $BUILD_FLAGS --build-arg PACKAGE_REFRESH="$BUILD_DATE" \
     --target test \
     -t "$TEST_IMAGE" \
     .
@@ -90,7 +85,7 @@ docker run --rm --network none "$TEST_IMAGE" vendor/bin/pint --test
 echo "Building the BigBrotha release image for $USERNAME with immutable tag $IMAGE_TAG..."
 
 # shellcheck disable=SC2086
-docker build $BUILD_FLAGS \
+docker build $BUILD_FLAGS --build-arg PACKAGE_REFRESH="$BUILD_DATE" \
     --target final \
     --build-arg APP_VERSION="$IMAGE_TAG" \
     --build-arg VCS_REF="$VCS_REF" \
@@ -98,7 +93,7 @@ docker build $BUILD_FLAGS \
     -t "$APP_IMAGE" \
     .
 
-validate_app_image
+./docker/verify-image.sh "$APP_IMAGE"
 
 if [ "$PUSH_IMAGES" = "false" ]; then
     echo "Local publish validation passed; no images were pushed."

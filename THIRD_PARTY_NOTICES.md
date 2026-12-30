@@ -12,7 +12,7 @@ its own copyrights and licenses; the application license does not replace them.
   shares codec capability detection across players; its license is included at
   `public/js/vendor/mediamtx.LICENSE.txt`. Reapply and test this small patch when
   updating the reader alongside the image's MediaMTX version.
-- **Composer packages**, including Laravel, Livewire, Socialite, PHP-FFMpeg, and
+- **Composer packages**, including Laravel, Livewire, Socialite, and
   the SMB adapter: their license files remain in the installed `vendor/` packages.
   Run `composer licenses` in the development/test image to inspect the locked
   dependency licenses.

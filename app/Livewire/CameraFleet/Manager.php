@@ -10,6 +10,7 @@ use App\Services\Onvif\OnvifRtspStreamService;
 use App\Services\Onvif\RtspStreamDiagnosticsService;
 use App\Services\RecordingMotionMaskService;
 use App\Services\Relay\MediaMtxProcessService;
+use App\Support\Strings;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Validator;
@@ -152,8 +153,8 @@ class Manager extends Component
         try {
             $draft = app(OnvifCameraDraftService::class)->probe(
                 $validated['probeEndpointUrl'],
-                $this->nullableString($validated['form']['username'] ?? null),
-                $this->nullableString($validated['form']['password'] ?? null),
+                Strings::trimOrNull($validated['form']['username'] ?? null),
+                Strings::trimOrNull($validated['form']['password'] ?? null),
             );
 
             $this->form = array_merge($this->defaultForm(), $draft['form']);
@@ -335,11 +336,11 @@ class Manager extends Component
         $camera->fill([
             'name' => trim($validated['name']),
             'local_ip' => trim($validated['local_ip']),
-            'hostname' => $this->nullableString($validated['hostname']),
-            'manufacturer' => $this->nullableString($validated['manufacturer']),
-            'model' => $this->nullableString($validated['model']),
-            'serial_number' => $this->nullableString($validated['serial_number']),
-            'mac_address' => $this->nullableString($validated['mac_address']),
+            'hostname' => Strings::trimOrNull($validated['hostname']),
+            'manufacturer' => Strings::trimOrNull($validated['manufacturer']),
+            'model' => Strings::trimOrNull($validated['model']),
+            'serial_number' => Strings::trimOrNull($validated['serial_number']),
+            'mac_address' => Strings::trimOrNull($validated['mac_address']),
             'http_port' => (int) $validated['http_port'],
             'onvif_port' => (int) $onvifPort,
             'onvif_path' => Str::start(trim((string) $onvifPath), '/'),
@@ -347,7 +348,7 @@ class Manager extends Component
             'rtsp_path' => $liveRtspPath,
             'recording_rtsp_path' => $recordingRtspPath,
             'rtsp_transport' => $validated['rtsp_transport'],
-            'username' => $this->nullableString($validated['username']),
+            'username' => Strings::trimOrNull($validated['username']),
             'supports_onvif' => (bool) $validated['supports_onvif'],
             'supports_rtsp' => (bool) $validated['supports_rtsp'],
             'is_enabled' => (bool) $validated['is_enabled'],
@@ -431,11 +432,6 @@ class Manager extends Component
         $this->form['recording_motion_trigger_pixels'] = $selectedPixels > 0
             ? max(1, min($this->maximumMotionTriggerPixels($motionMask), $value))
             : 1;
-    }
-
-    public function syncMotionThreshold(mixed $threshold): void
-    {
-        $this->syncMotionTriggerPixels($threshold);
     }
 
     /**
@@ -556,11 +552,11 @@ class Manager extends Component
 
                         $camera->rtsp_port = (int) ($parts['port'] ?? $camera->rtsp_port ?: 554);
 
-                        if ($this->nullableString($camera->rtsp_path) === null && is_string($primaryPath) && $primaryPath !== '') {
+                        if (Strings::trimOrNull($camera->rtsp_path) === null && is_string($primaryPath) && $primaryPath !== '') {
                             $camera->rtsp_path = $primaryPath;
                         }
 
-                        if ($this->nullableString($camera->recording_rtsp_path) === null && is_string($primaryPath) && $primaryPath !== '') {
+                        if (Strings::trimOrNull($camera->recording_rtsp_path) === null && is_string($primaryPath) && $primaryPath !== '') {
                             $camera->recording_rtsp_path = $primaryPath;
                         }
                     }
@@ -772,20 +768,9 @@ class Manager extends Component
             : 1;
     }
 
-    private function nullableString(mixed $value): ?string
-    {
-        if (! is_string($value)) {
-            return null;
-        }
-
-        $trimmed = trim($value);
-
-        return $trimmed === '' ? null : $trimmed;
-    }
-
     private function normalizeRtspPath(mixed $value): ?string
     {
-        $path = $this->nullableString($value);
+        $path = Strings::trimOrNull($value);
 
         if ($path === null) {
             return null;
@@ -960,20 +945,20 @@ class Manager extends Component
      */
     private function matchSavedProfile(array $profile, array $savedProfiles): ?array
     {
-        $token = $this->nullableString($profile['token'] ?? null);
-        $uri = $this->nullableString($profile['uri'] ?? null);
-        $path = $this->nullableString($profile['path'] ?? null);
-        $name = $this->nullableString($profile['name'] ?? null);
+        $token = Strings::trimOrNull($profile['token'] ?? null);
+        $uri = Strings::trimOrNull($profile['uri'] ?? null);
+        $path = Strings::trimOrNull($profile['path'] ?? null);
+        $name = Strings::trimOrNull($profile['name'] ?? null);
 
         foreach ($savedProfiles as $savedProfile) {
             if (! is_array($savedProfile)) {
                 continue;
             }
 
-            $savedToken = $this->nullableString($savedProfile['token'] ?? null);
-            $savedUri = $this->nullableString($savedProfile['uri'] ?? null);
-            $savedPath = $this->nullableString($savedProfile['path'] ?? null);
-            $savedName = $this->nullableString($savedProfile['name'] ?? null);
+            $savedToken = Strings::trimOrNull($savedProfile['token'] ?? null);
+            $savedUri = Strings::trimOrNull($savedProfile['uri'] ?? null);
+            $savedPath = Strings::trimOrNull($savedProfile['path'] ?? null);
+            $savedName = Strings::trimOrNull($savedProfile['name'] ?? null);
 
             if ($token !== null && $savedToken !== null && $token === $savedToken) {
                 return $savedProfile;
@@ -999,6 +984,6 @@ class Manager extends Component
             return null;
         }
 
-        return $this->nullableString(((string) Arr::get($parts, 'path', '')).(isset($parts['query']) ? '?'.$parts['query'] : ''));
+        return Strings::trimOrNull(((string) Arr::get($parts, 'path', '')).(isset($parts['query']) ? '?'.$parts['query'] : ''));
     }
 }

@@ -1,38 +1,9 @@
 <?php
 
-$resolvedAppKey = (static function (): string {
-    $configuredKey = trim((string) env('APP_KEY', ''));
+use App\Support\ApplicationKey;
+use App\Support\Strings;
 
-    if ($configuredKey !== '') {
-        return $configuredKey;
-    }
-
-    $keyFile = trim((string) env('APP_KEY_FILE', storage_path('app/private/app.key')));
-
-    if ($keyFile === '' || ! is_file($keyFile) || ! is_readable($keyFile)) {
-        return '';
-    }
-
-    $storedKey = @file_get_contents($keyFile);
-
-    if (! is_string($storedKey)) {
-        return '';
-    }
-
-    return trim($storedKey);
-})();
-
-$optionalEnvString = static function (string $key): ?string {
-    $value = env($key);
-
-    if (! is_string($value)) {
-        return null;
-    }
-
-    $value = trim($value);
-
-    return $value !== '' ? $value : null;
-};
+$optionalEnvString = static fn (string $key): ?string => Strings::trimOrNull(env($key));
 
 $envStringAllowEmpty = static function (string $key): ?string {
     $value = env($key);
@@ -44,16 +15,10 @@ $envStringAllowEmpty = static function (string $key): ?string {
     return trim($value);
 };
 
-$optionalEnvCsv = static function (string $key): ?array {
-    $value = env($key);
+$optionalEnvCsv = static function (string $key) use ($optionalEnvString): ?array {
+    $value = $optionalEnvString($key);
 
-    if (! is_string($value)) {
-        return null;
-    }
-
-    $value = trim($value);
-
-    if ($value === '') {
+    if ($value === null) {
         return null;
     }
 
@@ -90,9 +55,8 @@ $defaultAdditionalHost = parse_url($configuredWebRtcPublicUrl, PHP_URL_HOST) ?? 
 $configuredAuthCallbackUrl = $optionalEnvString('MEDIAMTX_AUTH_CALLBACK_URL');
 $defaultAuthCallbackUrl = $configuredAuthCallbackUrl ?? $defaultCallbackOrigin.'/relay/auth/mediamtx';
 $defaultIcePort = max(1, (int) env('MEDIAMTX_ICE_PORT', 8190));
-$appKey = $resolvedAppKey;
-$defaultTokenSecret = $appKey;
-$configuredTokenSecret = $optionalEnvString('MEDIAMTX_AUTH_TOKEN_SECRET') ?? $defaultTokenSecret;
+$appKey = ApplicationKey::resolve() ?? '';
+$configuredTokenSecret = $optionalEnvString('MEDIAMTX_AUTH_TOKEN_SECRET') ?? $appKey;
 
 return [
     'auto_start' => $optionalEnvBool('MEDIAMTX_AUTO_START', true),
@@ -134,13 +98,6 @@ return [
         'local_udp_address' => $envStringAllowEmpty('MEDIAMTX_WEBRTC_LOCAL_UDP_ADDRESS') ?? ':'.$defaultIcePort,
         'local_tcp_address' => $envStringAllowEmpty('MEDIAMTX_WEBRTC_LOCAL_TCP_ADDRESS') ?? ':'.$defaultIcePort,
         'additional_hosts' => $optionalEnvCsv('MEDIAMTX_WEBRTC_ADDITIONAL_HOSTS') ?? [$defaultAdditionalHost],
-        'iframe_query' => http_build_query([
-            'controls' => 'false',
-            'muted' => 'true',
-            'autoplay' => 'true',
-            'playsInline' => 'true',
-            'disablepictureinpicture' => 'true',
-        ]),
     ],
 
     'auth' => [

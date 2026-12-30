@@ -77,9 +77,7 @@ class RecordingController extends Controller
             ->paginate(18)
             ->withQueryString();
 
-        $summaryQuery = CameraRecording::query();
-
-        $summary = $this->recordingSummary($summaryQuery);
+        $summary = $this->recordingSummary(CameraRecording::query());
 
         return view('recordings.index', [
             'recordings' => $recordings,
@@ -188,7 +186,7 @@ class RecordingController extends Controller
     public function show(CameraRecording $recording, CameraStorageService $storage, CameraRecordingService $recordings): View
     {
         $recording->loadMissing(['camera', 'analysisLabels']);
-        $durationSeconds = $this->durationSeconds($recording);
+        $durationSeconds = $recording->durationSeconds();
         $playbackAvailable = $recording->status === CameraRecording::STATUS_RECORDED && $storage->recordingExists($recording->relative_path);
         $playbackAssetReady = app(RecordingReviewAssetService::class)->hasReadyPlaybackAsset($recording);
 
@@ -338,8 +336,8 @@ class RecordingController extends Controller
             $reviewWindowEnd,
             $reviewRecordings,
         );
-        $reviewTiles = $this->timelineReview->buildCameraSummaries($selectedCameras, $reviewRecordings, $focusAt, $reviewWindowStart, $reviewWindowEnd);
-        $timelineHours = max(24, (int) ceil($this->timelineDurationHours($reviewWindowStart, $reviewWindowEnd)));
+        $reviewTiles = $this->timelineReview->buildCameraSummaries($selectedCameras, $reviewRecordings, $focusAt);
+        $timelineHours = max(24, (int) ceil($this->timelineReview->timelineDurationHours($reviewWindowStart, $reviewWindowEnd)));
         $requestedActiveCameraId = filter_var($request->query('active_camera_id'), FILTER_VALIDATE_INT);
         $activeCameraId = $requestedActiveCameraId && $reviewTiles->contains('cameraId', $requestedActiveCameraId)
             ? $requestedActiveCameraId
@@ -349,12 +347,10 @@ class RecordingController extends Controller
             $reviewWindowEnd->valueOf(),
             $focusAt->valueOf(),
         );
-        $summaryQuery = CameraRecording::query()
+        $summaryQuery = $this->timelineReview->inWindow($reviewWindowStart, $reviewWindowEnd)
             ->when($selectedCameraIds->isNotEmpty(), function (Builder $query) use ($selectedCameraIds): void {
                 $query->whereIn('camera_id', $selectedCameraIds->all());
             });
-
-        $this->applyReviewWindow($summaryQuery, $reviewWindowStart, $reviewWindowEnd);
 
         return [
             'summary' => array_merge($this->recordingSummary($summaryQuery), [
@@ -518,7 +514,7 @@ class RecordingController extends Controller
     {
         $ticks = collect();
         $cursor = $reviewWindowStart->copy();
-        $totalHours = max(1, $this->timelineDurationHours($reviewWindowStart, $reviewWindowEnd));
+        $totalHours = max(1, $this->timelineReview->timelineDurationHours($reviewWindowStart, $reviewWindowEnd));
         $tickIntervalMinutes = 15;
 
         while ($cursor->lessThan($reviewWindowEnd)) {
@@ -528,8 +524,8 @@ class RecordingController extends Controller
                 $nextCursor = $reviewWindowEnd->copy();
             }
 
-            $offsetHours = $this->timelineHourOffset($reviewWindowStart, $cursor);
-            $heightHours = max(0, $this->timelineHourOffset($reviewWindowStart, $nextCursor) - $offsetHours);
+            $offsetHours = $this->timelineReview->timelineHourOffset($reviewWindowStart, $cursor);
+            $heightHours = max(0, $this->timelineReview->timelineHourOffset($reviewWindowStart, $nextCursor) - $offsetHours);
             $localizedCursor = $this->settings->toDisplayTimezone($cursor);
             $isPrimary = $localizedCursor->minute === 0;
             $isDayStart = $isPrimary && $localizedCursor->format('H:i') === '00:00';
@@ -617,13 +613,8 @@ class RecordingController extends Controller
         Carbon $reviewWindowEnd,
         string $direction,
     ): ?array {
-        $query = CameraRecording::query()
-            ->with('analysisLabels')
-            ->select($this->timelineRecordingColumns())
-            ->where('camera_id', $camera->getKey())
-            ->where('status', CameraRecording::STATUS_RECORDED)
-            ->whereNotNull('relative_path');
-        $this->applyReviewWindow($query, $reviewWindowStart, $reviewWindowEnd);
+        $query = $this->timelineReview->recordedSegments($reviewWindowStart, $reviewWindowEnd)
+            ->where('camera_id', $camera->getKey());
         $order = $direction === 'previous' ? 'desc' : 'asc';
         $recording = $query
             ->whereRaw('COALESCE(started_at, scheduled_for) '.($direction === 'previous' ? '<' : '>').' ?', [$focusAt])
@@ -700,58 +691,12 @@ class RecordingController extends Controller
             return collect();
         }
 
-        $query = CameraRecording::query()
-            ->with('analysisLabels')
-            ->select($this->timelineRecordingColumns())
+        return $this->timelineReview->recordedSegments($reviewWindowStart, $reviewWindowEnd)
             ->whereIn('camera_id', $selectedCameraIds->all())
-            ->where('status', CameraRecording::STATUS_RECORDED)
-            ->whereNotNull('relative_path');
-
-        $this->applyReviewWindow($query, $reviewWindowStart, $reviewWindowEnd);
-
-        return $query
             ->orderBy('camera_id')
             ->orderBy('scheduled_for')
             ->orderBy('id')
             ->get();
-    }
-
-    /**
-     * @return array<int, string>
-     */
-    private function timelineRecordingColumns(): array
-    {
-        return [
-            'id',
-            'camera_id',
-            'capture_mode',
-            'status',
-            'scheduled_for',
-            'started_at',
-            'ended_at',
-            'relative_path',
-            'file_size_bytes',
-            'message',
-        ];
-    }
-
-    private function applyReviewWindow(Builder $query, Carbon $reviewWindowStart, Carbon $reviewWindowEnd): void
-    {
-        $query->where(function (Builder $windowQuery) use ($reviewWindowStart, $reviewWindowEnd): void {
-            $windowQuery
-                ->where(function (Builder $scheduledQuery) use ($reviewWindowStart, $reviewWindowEnd): void {
-                    $scheduledQuery
-                        ->where('scheduled_for', '>=', $reviewWindowStart)
-                        ->where('scheduled_for', '<', $reviewWindowEnd);
-                })
-                ->orWhere(function (Builder $boundedQuery) use ($reviewWindowStart, $reviewWindowEnd): void {
-                    $boundedQuery
-                        ->whereNotNull('started_at')
-                        ->whereNotNull('ended_at')
-                        ->where('started_at', '<', $reviewWindowEnd)
-                        ->where('ended_at', '>', $reviewWindowStart);
-                });
-        });
     }
 
     /**
@@ -770,143 +715,6 @@ class RecordingController extends Controller
         return is_array($fallbackTile) && array_key_exists('cameraId', $fallbackTile)
             ? $fallbackTile['cameraId']
             : null;
-    }
-
-    /**
-     * @param  Collection<int, CameraRecording>  $cameraRecordings
-     */
-    private function selectRecordingForFocus(Collection $cameraRecordings, Carbon $focusAt): ?CameraRecording
-    {
-        $matchingRecording = $cameraRecordings->first(function (CameraRecording $recording) use ($focusAt): bool {
-            [$recordingStart, $recordingEnd] = $this->recordingBounds($recording);
-
-            return $this->timeRangeContainsFocus($recordingStart, $recordingEnd, $focusAt);
-        });
-
-        return $matchingRecording instanceof CameraRecording ? $matchingRecording : null;
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function recordingReviewPayload(CameraRecording $recording, Carbon $reviewWindowStart, Carbon $reviewWindowEnd): array
-    {
-        [$recordingStart, $recordingEnd] = $this->recordingBounds($recording);
-        $reviewAssets = app(RecordingReviewAssetService::class);
-        $assetState = $reviewAssets->assetState($recording);
-        $scrubSprite = $reviewAssets->scrubSpriteMetadata($recording);
-
-        $clippedStart = $recordingStart->greaterThan($reviewWindowStart)
-            ? $recordingStart->copy()
-            : $reviewWindowStart->copy();
-        $clippedEnd = $recordingEnd->lessThan($reviewWindowEnd)
-            ? $recordingEnd->copy()
-            : $reviewWindowEnd->copy();
-
-        $reviewDurationHours = max(1, $this->timelineDurationHours($reviewWindowStart, $reviewWindowEnd));
-        $topHours = min($reviewDurationHours, max(0, $this->timelineHourOffset($reviewWindowStart, $clippedStart)));
-        $bottomHours = min($reviewDurationHours, max($topHours + (1 / 3600), $this->timelineHourOffset($reviewWindowStart, $clippedEnd)));
-        $spanHours = max(1 / 3600, $bottomHours - $topHours);
-        $spanSeconds = max(1, $clippedStart->diffInSeconds($clippedEnd));
-        $midpoint = $clippedStart->copy()->addSeconds((int) floor($spanSeconds / 2));
-        $modeLabel = $recording->capture_mode === Camera::RECORDING_MODE_MOTION ? 'Movement clip' : 'Continuous clip';
-        $durationSeconds = $this->durationSeconds($recording) ?? max(1, $recordingStart->diffInSeconds($recordingEnd));
-
-        return [
-            'id' => $recording->getKey(),
-            'cameraId' => $recording->camera_id,
-            'captureMode' => $recording->capture_mode,
-            'modeLabel' => $modeLabel,
-            'message' => $recording->message,
-            'startMs' => $recordingStart->valueOf(),
-            'endMs' => $recordingEnd->valueOf(),
-            'midpointMs' => $midpoint->valueOf(),
-            'startPercent' => round(($topHours / $reviewDurationHours) * 100, 6),
-            'topHours' => round($topHours, 6),
-            'topPercent' => round(($topHours / $reviewDurationHours) * 100, 6),
-            'widthPercent' => round(($spanHours / $reviewDurationHours) * 100, 6),
-            'heightHours' => round($spanHours, 6),
-            'heightPercent' => round(($spanHours / $reviewDurationHours) * 100, 6),
-            'renderWidthPercent' => round(($spanHours / $reviewDurationHours) * 100, 6),
-            'renderHeightHours' => round($spanHours, 6),
-            'renderHeightPercent' => round(($spanHours / $reviewDurationHours) * 100, 6),
-            'previewStatus' => $assetState['status'],
-            'reviewStreamUrl' => $recording->relative_path ? route('recordings.review-stream', ['recording' => $recording]) : null,
-            'streamUrl' => $recording->relative_path ? route('recordings.stream', ['recording' => $recording]) : null,
-            'thumbnailUrl' => $reviewAssets->thumbnailDataUrl($recording),
-            'scrubSpriteUrl' => is_array($scrubSprite) && ! empty($scrubSprite['relative_path']) && ! empty($scrubSprite['available']) ? route('recordings.preview-sprite', ['recording' => $recording]) : null,
-            'scrubFrameCount' => is_array($scrubSprite) ? (int) ($scrubSprite['frame_count'] ?? 0) : 0,
-            'scrubFrameIntervalMs' => is_array($scrubSprite) ? ((int) ($scrubSprite['frame_interval_seconds'] ?? 0) * 1000) : 0,
-            'scrubFrameWidth' => is_array($scrubSprite) ? (int) ($scrubSprite['frame_width'] ?? 0) : 0,
-            'scrubFrameHeight' => is_array($scrubSprite) ? (int) ($scrubSprite['frame_height'] ?? 0) : 0,
-            'scrubColumns' => is_array($scrubSprite) ? (int) ($scrubSprite['columns'] ?? 0) : 0,
-            'scrubRows' => is_array($scrubSprite) ? (int) ($scrubSprite['rows'] ?? 0) : 0,
-            'showUrl' => route('recordings.show', ['recording' => $recording]),
-            'downloadUrl' => $recording->relative_path ? route('recordings.download', ['recording' => $recording]) : null,
-            'startLabel' => $this->settings->formatDateTime($recordingStart, 'Y-m-d H:i:s') ?? 'Recorded segment',
-            'scheduledLabel' => $recording->scheduled_for instanceof Carbon
-                ? ($this->settings->formatDateTime($recording->scheduled_for, 'Y-m-d H:i:s') ?? 'Recorded segment')
-                : 'Recorded segment',
-            'timeLabel' => $this->settings->formatTimeRange($recordingStart, $recordingEnd, 'H:i:s') ?? 'Saved clip',
-            'durationLabel' => $durationSeconds.' s',
-            'durationSeconds' => $durationSeconds,
-            'fileSizeLabel' => $recording->file_size_bytes
-                ? number_format($recording->file_size_bytes / 1048576, 2).' MB'
-                : 'No file saved',
-        ];
-    }
-
-    /**
-     * @return array{0: Carbon, 1: Carbon}
-     */
-    private function recordingBounds(CameraRecording $recording): array
-    {
-        $recordingStart = $recording->started_at instanceof Carbon
-            ? $recording->started_at->copy()->utc()
-            : ($recording->scheduled_for instanceof Carbon
-                ? $recording->scheduled_for->copy()->utc()
-                : now()->utc());
-
-        $recordingEnd = $recording->ended_at instanceof Carbon
-            ? $recording->ended_at->copy()->utc()
-            : $recordingStart->copy()->addSeconds(max(1, (int) config('recording.segment_seconds', 60)));
-
-        if ($recordingEnd->lessThanOrEqualTo($recordingStart)) {
-            $recordingEnd = $recordingStart->copy()->addSecond();
-        }
-
-        return [$recordingStart, $recordingEnd];
-    }
-
-    private function timeRangeContainsFocus(Carbon $rangeStart, Carbon $rangeEnd, Carbon $focusAt): bool
-    {
-        if ($rangeEnd->lessThanOrEqualTo($rangeStart)) {
-            return $focusAt->equalTo($rangeStart);
-        }
-
-        return $rangeStart->lessThanOrEqualTo($focusAt)
-            && $focusAt->lessThan($rangeEnd);
-    }
-
-    private function timelineDurationHours(Carbon $reviewWindowStart, Carbon $reviewWindowEnd): float
-    {
-        return max(1, $this->timelineHourOffset($reviewWindowStart, $reviewWindowEnd));
-    }
-
-    private function timelineHourOffset(Carbon $reviewWindowStart, Carbon $moment): float
-    {
-        $displayWindowStart = $this->settings->toDisplayTimezone($reviewWindowStart)->copy()->startOfHour();
-        $displayMoment = $this->settings->toDisplayTimezone($moment);
-
-        if ($displayMoment->lessThanOrEqualTo($displayWindowStart)) {
-            return 0.0;
-        }
-
-        $displayHourStart = $displayMoment->copy()->startOfHour();
-        $elapsedWholeHours = max(0, $displayWindowStart->diffInHours($displayHourStart, false));
-        $secondsWithinHour = ($displayMoment->minute * 60) + $displayMoment->second;
-
-        return $elapsedWholeHours + ($secondsWithinHour / 3600);
     }
 
     /**
@@ -936,7 +744,7 @@ class RecordingController extends Controller
             ->first();
 
         if ($latestRecording instanceof CameraRecording) {
-            [$recordingStart] = $this->recordingBounds($latestRecording);
+            [$recordingStart] = $this->timelineReview->recordingBounds($latestRecording);
             $latestRecordingFocus = $recordingStart->copy();
 
             if ($latestRecordingFocus->lessThan($reviewWindowStart)) {
@@ -998,15 +806,6 @@ class RecordingController extends Controller
     private function millisecondsToUtc(int $value): Carbon
     {
         return Carbon::createFromTimestampUTC((int) floor($value / 1000));
-    }
-
-    private function durationSeconds(CameraRecording $recording): ?int
-    {
-        if (! $recording->started_at instanceof Carbon || ! $recording->ended_at instanceof Carbon) {
-            return null;
-        }
-
-        return max(0, $recording->started_at->diffInSeconds($recording->ended_at));
     }
 
     private function previewThumbnailPlaceholder(CameraRecording $recording): string

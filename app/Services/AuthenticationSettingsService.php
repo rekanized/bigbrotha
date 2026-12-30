@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\AllowedLoginEmail;
 use App\Models\AppSetting;
 use App\Models\User;
+use App\Support\Strings;
 use Illuminate\Support\Facades\Crypt;
 use Throwable;
 
@@ -104,21 +105,21 @@ class AuthenticationSettingsService
      */
     public function googleConfiguration(): array
     {
-        $clientId = $this->nullableString($this->setting(self::SETTING_GOOGLE_CLIENT_ID))
-            ?? $this->nullableString((string) config('services.google.client_id'))
+        $clientId = Strings::trimOrNull($this->setting(self::SETTING_GOOGLE_CLIENT_ID))
+            ?? Strings::trimOrNull((string) config('services.google.client_id'))
             ?? '';
 
         $clientSecret = $this->resolveStoredSecret(self::SETTING_GOOGLE_CLIENT_SECRET)
-            ?? $this->nullableString((string) config('services.google.client_secret'))
+            ?? Strings::trimOrNull((string) config('services.google.client_secret'))
             ?? '';
 
-        $redirectUri = $this->nullableString($this->setting(self::SETTING_GOOGLE_REDIRECT_URI))
-            ?? $this->nullableString((string) config('services.google.redirect'))
+        $redirectUri = Strings::trimOrNull($this->setting(self::SETTING_GOOGLE_REDIRECT_URI))
+            ?? Strings::trimOrNull((string) config('services.google.redirect'))
             ?? '';
 
         $configured = $clientId !== '' && $clientSecret !== '' && $redirectUri !== '';
         $fingerprint = $configured ? $this->googleConfigurationFingerprint($clientId, $clientSecret, $redirectUri) : null;
-        $testedFingerprint = $this->nullableString($this->setting(self::SETTING_GOOGLE_TESTED_FINGERPRINT));
+        $testedFingerprint = Strings::trimOrNull($this->setting(self::SETTING_GOOGLE_TESTED_FINGERPRINT));
         $usesStoredSettings = $this->settingExists(self::SETTING_GOOGLE_CLIENT_ID)
             || $this->settingExists(self::SETTING_GOOGLE_CLIENT_SECRET)
             || $this->settingExists(self::SETTING_GOOGLE_REDIRECT_URI);
@@ -133,9 +134,9 @@ class AuthenticationSettingsService
             'redirect_uri' => $redirectUri,
             'configured' => $configured,
             'verified' => $verified,
-            'tested_at' => $this->nullableString($this->setting(self::SETTING_GOOGLE_TESTED_AT)),
-            'tested_email' => $this->nullableString($this->setting(self::SETTING_GOOGLE_TESTED_EMAIL)),
-            'tested_google_id' => $this->nullableString($this->setting(self::SETTING_GOOGLE_TESTED_ID)),
+            'tested_at' => Strings::trimOrNull($this->setting(self::SETTING_GOOGLE_TESTED_AT)),
+            'tested_email' => Strings::trimOrNull($this->setting(self::SETTING_GOOGLE_TESTED_EMAIL)),
+            'tested_google_id' => Strings::trimOrNull($this->setting(self::SETTING_GOOGLE_TESTED_ID)),
             'fingerprint' => $fingerprint,
         ];
     }
@@ -161,9 +162,9 @@ class AuthenticationSettingsService
         $this->storePlainSetting(self::SETTING_GOOGLE_AUTH_ENABLED, $googleEnabled ? '1' : '0');
 
         if ($googleConfiguration !== null) {
-            $clientId = $this->nullableString($googleConfiguration['client_id'] ?? null) ?? '';
-            $clientSecret = $this->nullableString($googleConfiguration['client_secret'] ?? null) ?? '';
-            $redirectUri = $this->nullableString($googleConfiguration['redirect_uri'] ?? null) ?? '';
+            $clientId = Strings::trimOrNull($googleConfiguration['client_id'] ?? null) ?? '';
+            $clientSecret = Strings::trimOrNull($googleConfiguration['client_secret'] ?? null) ?? '';
+            $redirectUri = Strings::trimOrNull($googleConfiguration['redirect_uri'] ?? null) ?? '';
 
             $this->storePlainSetting(self::SETTING_GOOGLE_CLIENT_ID, $clientId !== '' ? $clientId : null);
             $this->storeEncryptedSetting(self::SETTING_GOOGLE_CLIENT_SECRET, $clientSecret !== '' ? $clientSecret : null);
@@ -171,10 +172,10 @@ class AuthenticationSettingsService
         }
 
         if ($googleVerification !== null) {
-            $this->storePlainSetting(self::SETTING_GOOGLE_TESTED_FINGERPRINT, $this->nullableString($googleVerification['fingerprint'] ?? null));
-            $this->storePlainSetting(self::SETTING_GOOGLE_TESTED_AT, $this->nullableString($googleVerification['tested_at'] ?? null));
-            $this->storePlainSetting(self::SETTING_GOOGLE_TESTED_EMAIL, $this->nullableString($googleVerification['tested_email'] ?? null));
-            $this->storePlainSetting(self::SETTING_GOOGLE_TESTED_ID, $this->nullableString($googleVerification['tested_google_id'] ?? null));
+            $this->storePlainSetting(self::SETTING_GOOGLE_TESTED_FINGERPRINT, Strings::trimOrNull($googleVerification['fingerprint'] ?? null));
+            $this->storePlainSetting(self::SETTING_GOOGLE_TESTED_AT, Strings::trimOrNull($googleVerification['tested_at'] ?? null));
+            $this->storePlainSetting(self::SETTING_GOOGLE_TESTED_EMAIL, Strings::trimOrNull($googleVerification['tested_email'] ?? null));
+            $this->storePlainSetting(self::SETTING_GOOGLE_TESTED_ID, Strings::trimOrNull($googleVerification['tested_google_id'] ?? null));
         }
 
         if ($markSetupComplete) {
@@ -229,14 +230,14 @@ class AuthenticationSettingsService
 
     private function legacyGoogleConfigurationPresent(): bool
     {
-        return $this->nullableString((string) config('services.google.client_id')) !== null
-            && $this->nullableString((string) config('services.google.client_secret')) !== null
-            && $this->nullableString((string) config('services.google.redirect')) !== null;
+        return Strings::trimOrNull((string) config('services.google.client_id')) !== null
+            && Strings::trimOrNull((string) config('services.google.client_secret')) !== null
+            && Strings::trimOrNull((string) config('services.google.redirect')) !== null;
     }
 
     private function booleanSetting(string $key, bool $default): bool
     {
-        $value = $this->nullableString($this->setting($key));
+        $value = Strings::trimOrNull($this->setting($key));
 
         if ($value === null) {
             return $default;
@@ -294,27 +295,16 @@ class AuthenticationSettingsService
 
     private function resolveStoredSecret(string $key): ?string
     {
-        $value = $this->nullableString($this->setting($key));
+        $value = Strings::trimOrNull($this->setting($key));
 
         if ($value === null) {
             return null;
         }
 
         try {
-            return $this->nullableString(Crypt::decryptString($value));
+            return Strings::trimOrNull(Crypt::decryptString($value));
         } catch (Throwable) {
             return null;
         }
-    }
-
-    private function nullableString(mixed $value): ?string
-    {
-        if (! is_string($value)) {
-            return null;
-        }
-
-        $trimmed = trim($value);
-
-        return $trimmed === '' ? null : $trimmed;
     }
 }

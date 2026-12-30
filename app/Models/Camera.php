@@ -100,11 +100,6 @@ class Camera extends Model
         return $this->hasMany(CameraRecording::class);
     }
 
-    public function liveWallTiles(): HasMany
-    {
-        return $this->hasMany(LiveWallTile::class);
-    }
-
     /**
      * @return array<int, string>
      */

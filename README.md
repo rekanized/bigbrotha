@@ -16,7 +16,7 @@ Help support me: [Buy me a coffee](https://buymeacoffee.com/rekanized).
 - Local or SMB recording storage.
 - Local and Google sign-in, administrator controls, and audit logs.
 
-![alt text](bigbrotha-example-image.webp)
+![BigBrotha camera dashboard](bigbrotha-example-image.webp)
 
 ## Setup
 
@@ -68,7 +68,7 @@ docker compose logs --tail=100 app background relay
 
 ## Build from source
 
-For source builds, install Git and clone the repository into a separate directory:
+For source builds, use Docker BuildKit, install Git and clone the repository into a separate directory:
 
 ```bash
 git clone https://github.com/rekanized/bigbrotha.git bigbrotha-source
@@ -83,11 +83,20 @@ Set `APP_URL` and `DB_PASSWORD` in `.env`. Choose a unique project name and port
 docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build --wait
 ```
 
-Source builds always pull fresh base images and rerun Debian package upgrades. Rebuild and recreate the containers to apply patches from the `php:8.5-fpm-trixie` base. The build requires PHP 8.5.13 or later and Debian nginx `1.26.3-3+deb13u11` or later.
+Compose pulls current base images and reuses unchanged build layers. To refresh
+Debian packages even when the base image is unchanged, rebuild explicitly,
+then recreate the services.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.build.yml build --pull --no-cache app
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --wait
+```
+
+The build requires PHP 8.5.13 or later and Debian nginx `1.26.3-3+deb13u11` or later.
 
 For development with live source mounts, use `docker-compose.dev.yml` instead of `docker-compose.build.yml`. Include the same Compose files for later commands such as `ps`, `logs`, and `exec`.
 
-[Full setup and proxy configuration](docs/startup-from-scratch.md) · [Backup and restore](docs/backup-and-restore.md) · [Camera workflow](docs/camera-fleet-workflow.md) · [Troubleshooting](docs/known-issues-and-constraints.md)
+[Deployment and proxy settings](docs/startup-from-scratch.md) · [Backup and restore](docs/backup-and-restore.md) · [Camera workflow](docs/camera-fleet-workflow.md) · [Troubleshooting](docs/known-issues-and-constraints.md)
 
 ## Contributing and security
 

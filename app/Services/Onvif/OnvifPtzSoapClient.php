@@ -5,7 +5,6 @@ namespace App\Services\Onvif;
 use App\Models\Camera;
 use App\Support\CameraUrl;
 use App\Support\OnvifXml;
-use DOMDocument;
 use DOMXPath;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
@@ -66,19 +65,10 @@ XML;
         if (! $response->successful()) {
             throw new RuntimeException('The camera rejected the PTZ request. Check its ONVIF credentials and permissions.');
         }
-        OnvifXml::assertSafe($response->body());
-        $document = new DOMDocument;
-        $previous = libxml_use_internal_errors(true);
-        try {
-            $valid = $document->loadXML($response->body(), LIBXML_NONET);
-        } finally {
-            libxml_clear_errors();
-            libxml_use_internal_errors($previous);
-        }
-        if (! $valid || $document->doctype !== null) {
+        $xpath = OnvifXml::createXPath($response->body());
+        if ($xpath === null) {
             throw new RuntimeException('The camera returned an invalid ONVIF response.');
         }
-        $xpath = new DOMXPath($document);
         if ($xpath->query('//*[local-name()="Fault"]')->length > 0) {
             throw new RuntimeException('The camera rejected the PTZ request. Check its ONVIF credentials and permissions.');
         }

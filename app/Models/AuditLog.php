@@ -120,11 +120,6 @@ class AuditLog extends Model
         };
     }
 
-    public function actorTypeLabel(): string
-    {
-        return self::actorTypeLabels()[$this->actor_type] ?? Str::headline($this->actor_type);
-    }
-
     public function sourceLabel(): string
     {
         return self::sourceLabels()[$this->source] ?? Str::headline($this->source);

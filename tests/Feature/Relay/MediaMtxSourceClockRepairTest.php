@@ -41,8 +41,8 @@ class MediaMtxSourceClockRepairTest extends TestCase
         $service = app(MediaMtxConfigService::class);
         $config = $service->buildConfig();
 
-        $this->assertTrue($service->cameraRecordingRelayDefinition($selected)['use_wallclock_timestamps']);
-        $this->assertFalse($service->cameraRecordingRelayDefinition($unselected)['use_wallclock_timestamps']);
+        $this->assertTrue($service->cameraSourceRelayDefinition($selected)['use_wallclock_timestamps']);
+        $this->assertFalse($service->cameraSourceRelayDefinition($unselected)['use_wallclock_timestamps']);
 
         foreach ([0, 1] as $index) {
             $this->assertClockMode($config, "camera-{$selected->id}-source-profile-{$index}", true);

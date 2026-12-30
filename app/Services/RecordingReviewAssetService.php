@@ -4,8 +4,8 @@ namespace App\Services;
 
 use App\Jobs\GenerateRecordingReviewAssetsJob;
 use App\Models\CameraRecording;
+use App\Services\Concerns\BuildsPlaybackVideo;
 use App\Services\Concerns\ResolvesConfiguredBinaries;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -18,7 +18,7 @@ use Throwable;
 
 class RecordingReviewAssetService
 {
-    use ResolvesConfiguredBinaries;
+    use BuildsPlaybackVideo, ResolvesConfiguredBinaries;
 
     private const ASSET_PIPELINE_VERSION = 10;
 
@@ -749,21 +749,10 @@ class RecordingReviewAssetService
         );
     }
 
-    public function thumbnailDataUrl(CameraRecording $recording): ?string
-    {
-        $svg = $this->thumbnailSvg($recording);
-
-        if (! is_string($svg) || trim($svg) === '') {
-            return null;
-        }
-
-        return 'data:image/svg+xml;charset=UTF-8,'.rawurlencode($svg);
-    }
-
     /**
      * @return array<string, int|string>|null
      */
-    public function scrubSpriteMetadata(CameraRecording $recording): ?array
+    private function scrubSpriteMetadata(CameraRecording $recording): ?array
     {
         $manifest = $this->manifest($recording);
         $scrubSpriteRelativePath = $this->scrubSpriteRelativePath($recording);
@@ -999,11 +988,7 @@ class RecordingReviewAssetService
 
     private function recordingDurationSeconds(CameraRecording $recording): int
     {
-        if ($recording->started_at instanceof Carbon && $recording->ended_at instanceof Carbon) {
-            return max(1, $recording->started_at->diffInSeconds($recording->ended_at));
-        }
-
-        return max(1, (int) config('recording.segment_seconds', 60));
+        return max(1, $recording->durationSeconds() ?? (int) config('recording.segment_seconds', 60));
     }
 
     private function thumbnailOffsetSeconds(CameraRecording $recording): int
@@ -1161,116 +1146,14 @@ class RecordingReviewAssetService
         return max(1, (int) floor(max(0, $durationSeconds - 1) / $this->scrubFrameIntervalSeconds()) + 1);
     }
 
-    /**
-     * @return array<int, string>
-     */
-    private function playbackVideoArguments(string $inputPath, int $gop): array
-    {
-        if ($this->canCopyPlaybackVideo($inputPath)) {
-            return [
-                '-c:v',
-                'copy',
-                '-copyinkf',
-            ];
-        }
-
-        $outputFps = max(10, (int) config('recording.review_assets.playback_fps', 20));
-        $playbackGop = max($gop, $outputFps * 2);
-
-        return [
-            '-vf',
-            'fps='.$outputFps.',setsar=1',
-            '-fps_mode',
-            'cfr',
-            '-c:v',
-            'libx264',
-            '-preset',
-            (string) config('recording.review_assets.playback_preset', 'medium'),
-            '-profile:v',
-            'main',
-            '-level:v',
-            '4.0',
-            '-pix_fmt',
-            'yuv420p',
-            '-crf',
-            (string) max(18, (int) config('recording.review_assets.playback_video_crf', 26)),
-            '-maxrate',
-            (string) config('recording.review_assets.playback_video_max_bitrate', '1500k'),
-            '-bufsize',
-            (string) config('recording.review_assets.playback_video_buffer_size', '3000k'),
-            '-x264-params',
-            'nal-hrd=vbr:force-cfr=1',
-            '-g',
-            (string) $playbackGop,
-            '-keyint_min',
-            (string) $playbackGop,
-            '-sc_threshold',
-            '0',
-        ];
-    }
-
     private function canCopyPlaybackVideo(string $inputPath): bool
     {
         if (strtolower((string) pathinfo($inputPath, PATHINFO_EXTENSION)) === 'mp4') {
             return false;
         }
 
-        return in_array($this->recordingVideoCodec($inputPath), ['h264', 'h.264'], true)
+        return in_array($this->recordingStreamCodec($inputPath, 'v:0'), ['h264', 'h.264'], true)
             && $this->recordingVideoDtsAreStrictlyIncreasing($inputPath);
-    }
-
-    private function recordingVideoDtsAreStrictlyIncreasing(string $absolutePath): bool
-    {
-        $ffprobeBinary = $this->resolveBinary(config('ffmpeg.ffprobe.binaries', []));
-
-        if ($ffprobeBinary === null || ! is_file($absolutePath)) {
-            return false;
-        }
-
-        try {
-            $process = new Process([
-                $ffprobeBinary,
-                '-v',
-                'error',
-                '-select_streams',
-                'v:0',
-                '-show_entries',
-                'packet=dts',
-                '-of',
-                'csv=p=0',
-                $absolutePath,
-            ]);
-            $process->setTimeout(10);
-            $process->run();
-
-            if (! $process->isSuccessful()) {
-                return false;
-            }
-
-            $previousDts = null;
-            $packetCount = 0;
-
-            foreach (preg_split('/\R/', trim($process->getOutput())) ?: [] as $value) {
-                $value = trim($value);
-
-                if ($value === '' || preg_match('/^-?\d+$/', $value) !== 1) {
-                    return false;
-                }
-
-                $dts = (int) $value;
-
-                if ($previousDts !== null && $dts <= $previousDts) {
-                    return false;
-                }
-
-                $previousDts = $dts;
-                $packetCount++;
-            }
-
-            return $packetCount >= 2;
-        } catch (Throwable) {
-            return false;
-        }
     }
 
     /**
@@ -1278,7 +1161,7 @@ class RecordingReviewAssetService
      */
     private function playbackAudioArguments(string $inputPath): array
     {
-        if ($this->canCopyPlaybackAudio($inputPath)) {
+        if ($this->recordingStreamCodec($inputPath, 'a:0') === 'aac') {
             return [
                 '-c:a',
                 'copy',
@@ -1297,57 +1180,6 @@ class RecordingReviewAssetService
             '-af',
             (string) config('ffmpeg.playback.audio_resample', 'aresample=async=1000:min_hard_comp=0.100:first_pts=0,asetpts=N/SR/TB'),
         ];
-    }
-
-    private function canCopyPlaybackAudio(string $inputPath): bool
-    {
-        return in_array($this->recordingAudioCodec($inputPath), ['aac'], true);
-    }
-
-    private function recordingVideoCodec(string $absolutePath): ?string
-    {
-        return $this->recordingStreamCodec($absolutePath, 'v:0');
-    }
-
-    private function recordingAudioCodec(string $absolutePath): ?string
-    {
-        return $this->recordingStreamCodec($absolutePath, 'a:0');
-    }
-
-    private function recordingStreamCodec(string $absolutePath, string $streamSelector): ?string
-    {
-        $ffprobeBinary = $this->resolveBinary(config('ffmpeg.ffprobe.binaries', []));
-
-        if ($ffprobeBinary === null || ! is_file($absolutePath)) {
-            return null;
-        }
-
-        try {
-            $process = new Process([
-                $ffprobeBinary,
-                '-v',
-                'error',
-                '-select_streams',
-                $streamSelector,
-                '-show_entries',
-                'stream=codec_name',
-                '-of',
-                'default=noprint_wrappers=1:nokey=1',
-                $absolutePath,
-            ]);
-            $process->setTimeout(5);
-            $process->run();
-
-            if (! $process->isSuccessful()) {
-                return null;
-            }
-
-            $codec = strtolower(trim($process->getOutput()));
-
-            return $codec !== '' ? $codec : null;
-        } catch (Throwable) {
-            return null;
-        }
     }
 
     /**

@@ -5,6 +5,7 @@ namespace App\Services\CameraFleet;
 use App\Models\Camera;
 use App\Services\Onvif\OnvifDeviceProbeService;
 use App\Services\Onvif\OnvifRtspStreamService;
+use App\Support\Strings;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -69,7 +70,7 @@ class OnvifCameraDraftService
                 $serviceUrl,
             ), $timeoutSeconds);
 
-            $mediaServiceUrl = $this->stringOrNull($streamDiscovery['media_service_url'] ?? null);
+            $mediaServiceUrl = Strings::trimOrNull($streamDiscovery['media_service_url'] ?? null);
             $rtspProfiles = array_values(array_filter(
                 $streamDiscovery['profiles'] ?? [],
                 static fn (mixed $profile): bool => is_array($profile),
@@ -80,16 +81,16 @@ class OnvifCameraDraftService
             $warnings[] = 'The camera answered the ONVIF probe, but RTSP stream URLs could not be loaded yet: '.$exception->getMessage();
         }
 
-        $primaryStreamUri = $this->stringOrNull(Arr::get($rtspProfiles, '0.uri'));
+        $primaryStreamUri = Strings::trimOrNull(Arr::get($rtspProfiles, '0.uri'));
 
         return [
             'form' => [
                 'name' => $this->resolveCameraName($probeResponse, $resolvedIp),
                 'local_ip' => $resolvedIp,
                 'hostname' => $hostname ?? '',
-                'manufacturer' => $this->stringOrNull(Arr::get($probeResponse, 'manufacturer')) ?? '',
-                'model' => $this->stringOrNull(Arr::get($probeResponse, 'model')) ?? '',
-                'serial_number' => $this->stringOrNull(Arr::get($probeResponse, 'serial_number')) ?? '',
+                'manufacturer' => Strings::trimOrNull(Arr::get($probeResponse, 'manufacturer')) ?? '',
+                'model' => Strings::trimOrNull(Arr::get($probeResponse, 'model')) ?? '',
+                'serial_number' => Strings::trimOrNull(Arr::get($probeResponse, 'serial_number')) ?? '',
                 'mac_address' => $networkDetails['mac_address'] ?? '',
                 'http_port' => $onvifPort,
                 'onvif_port' => $onvifPort,
@@ -109,11 +110,11 @@ class OnvifCameraDraftService
                     'service_url' => $serviceUrl,
                     'media_service_url' => $mediaServiceUrl,
                     'response_time_ms' => Arr::get($probeResponse, 'response_time_ms'),
-                    'firmware_version' => $this->stringOrNull(Arr::get($probeResponse, 'firmware_version')),
-                    'hardware_id' => $this->stringOrNull(Arr::get($probeResponse, 'hardware_id')),
+                    'firmware_version' => Strings::trimOrNull(Arr::get($probeResponse, 'firmware_version')),
+                    'hardware_id' => Strings::trimOrNull(Arr::get($probeResponse, 'hardware_id')),
                     'http_status' => Arr::get($probeResponse, 'http_status'),
                     'authenticated' => (bool) Arr::get($probeResponse, 'authenticated', false),
-                    'response_excerpt' => $this->stringOrNull(Arr::get($probeResponse, 'response_excerpt')),
+                    'response_excerpt' => Strings::trimOrNull(Arr::get($probeResponse, 'response_excerpt')),
                     'ipv4_address' => $networkDetails['ipv4_address'] ?? null,
                     'mac_address' => $networkDetails['mac_address'] ?? null,
                     'last_verified_at' => now()->utc()->toIso8601String(),
@@ -167,8 +168,8 @@ class OnvifCameraDraftService
      */
     private function resolveCameraName(array $probeResponse, string $resolvedIp): string
     {
-        $model = $this->stringOrNull(Arr::get($probeResponse, 'model'));
-        $manufacturer = $this->stringOrNull(Arr::get($probeResponse, 'manufacturer'));
+        $model = Strings::trimOrNull(Arr::get($probeResponse, 'model'));
+        $manufacturer = Strings::trimOrNull(Arr::get($probeResponse, 'manufacturer'));
 
         if ($model !== null) {
             return $model;
@@ -225,16 +226,5 @@ class OnvifCameraDraftService
         $query = isset($parts['query']) ? '?'.$parts['query'] : '';
 
         return $path === '' && $query === '' ? null : $path.$query;
-    }
-
-    private function stringOrNull(mixed $value): ?string
-    {
-        if (! is_string($value)) {
-            return null;
-        }
-
-        $trimmed = trim($value);
-
-        return $trimmed === '' ? null : $trimmed;
     }
 }

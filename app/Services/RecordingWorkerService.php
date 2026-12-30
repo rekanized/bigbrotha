@@ -39,12 +39,20 @@ class RecordingWorkerService
             $runningWorkers = $this->externalRunningWorkerCount();
         }
 
-        $desiredWorkers = $this->desiredWorkerCount();
         $minimumWorkers = max(1, (int) config('recording.worker.processes', 1));
         $dynamicEnabled = (bool) config('recording.worker.dynamic_enabled', false);
         $maximumWorkers = $dynamicEnabled
             ? max($minimumWorkers, (int) config('recording.worker.max_processes', $minimumWorkers))
             : $minimumWorkers;
+        $camerasPerProcess = max(1, (int) config('recording.worker.cameras_per_process', 4));
+        $jobsPerProcess = max(1, (int) config('recording.worker.jobs_per_process', 200));
+        $cameras = $this->enabledRecordingCameraCount();
+        $jobs = $this->queuedWorkerJobsCount();
+        $desiredWorkers = min($maximumWorkers, max(
+            $minimumWorkers,
+            (int) ceil($cameras / $camerasPerProcess),
+            (int) ceil($jobs / $jobsPerProcess),
+        ));
 
         return [
             'running' => $runningWorkers > 0,
@@ -56,27 +64,17 @@ class RecordingWorkerService
             'dynamic_enabled' => $dynamicEnabled,
             'minimum_workers' => $minimumWorkers,
             'maximum_workers' => $maximumWorkers,
-            'cameras_per_process' => max(1, (int) config('recording.worker.cameras_per_process', 4)),
-            'jobs_per_process' => max(1, (int) config('recording.worker.jobs_per_process', 200)),
-            'enabled_recording_cameras' => $this->enabledRecordingCameraCount(),
-            'queued_worker_jobs' => $this->queuedWorkerJobsCount(),
+            'cameras_per_process' => $camerasPerProcess,
+            'jobs_per_process' => $jobsPerProcess,
+            'enabled_recording_cameras' => $cameras,
+            'queued_worker_jobs' => $jobs,
         ];
-    }
-
-    public function isRunning(): bool
-    {
-        return $this->runningPid() !== null;
-    }
-
-    public function runningPid(): ?int
-    {
-        return $this->runningPids()[0] ?? null;
     }
 
     /**
      * @return array<int>
      */
-    public function runningPids(): array
+    private function runningPids(): array
     {
         $pids = [];
         $process = new Process($this->processSnapshotCommand());
@@ -159,21 +157,6 @@ class RecordingWorkerService
         }
 
         return is_dir('/proc/'.$pid);
-    }
-
-    private function desiredWorkerCount(): int
-    {
-        $minimumWorkers = max(1, (int) config('recording.worker.processes', 1));
-
-        if (! (bool) config('recording.worker.dynamic_enabled', false)) {
-            return $minimumWorkers;
-        }
-
-        $maximumWorkers = max($minimumWorkers, (int) config('recording.worker.max_processes', $minimumWorkers));
-        $cameraDemand = (int) ceil($this->enabledRecordingCameraCount() / max(1, (int) config('recording.worker.cameras_per_process', 4)));
-        $jobDemand = (int) ceil($this->queuedWorkerJobsCount() / max(1, (int) config('recording.worker.jobs_per_process', 200)));
-
-        return min($maximumWorkers, max($minimumWorkers, $cameraDemand, $jobDemand));
     }
 
     private function enabledRecordingCameraCount(): int

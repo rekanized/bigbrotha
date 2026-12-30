@@ -141,15 +141,5 @@ References: [Apple Home Screen instructions](https://support.apple.com/guide/iph
 [manifest identity](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Manifest/Reference/id),
 and [authenticated manifest loading](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/crossorigin#web_manifest_with_credentials).
 
-## Routine troubleshooting
-
-```sh
-docker compose ps
-docker compose logs --tail=100 app background relay
-docker compose exec app php artisan relay:status
-```
-
-Include the same Compose override files used to start the installation. Check camera
-credentials, routing, source availability, and codec compatibility before changing
-application settings. Do not include credentials, private footage, or unredacted
-logs in support requests.
+For connection failures, check [camera networking and codecs](known-issues-and-constraints.md#camera-network-and-codecs)
+and [service health](known-issues-and-constraints.md#diagnosing-application-health).

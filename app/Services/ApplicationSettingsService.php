@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\AppSetting;
+use App\Support\Strings;
 use DateTimeInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
@@ -112,8 +113,8 @@ class ApplicationSettingsService
     public function networkStorageSettings(): array
     {
         $record = $this->networkStorageRecord();
-        $path = $this->nullableString($record['path'] ?? null) ?? '';
-        $username = $this->nullableString($record['username'] ?? null) ?? '';
+        $path = Strings::trimOrNull($record['path'] ?? null) ?? '';
+        $username = Strings::trimOrNull($record['username'] ?? null) ?? '';
         $hasPassword = is_string($record['password'] ?? null) && trim((string) $record['password']) !== '';
         $configured = $path !== '' && $username !== '' && $hasPassword;
 
@@ -138,9 +139,9 @@ class ApplicationSettingsService
             return null;
         }
 
-        $path = $this->nullableString($record['path'] ?? null);
-        $username = $this->nullableString($record['username'] ?? null);
-        $password = $this->nullableString($record['password'] ?? null);
+        $path = Strings::trimOrNull($record['path'] ?? null);
+        $username = Strings::trimOrNull($record['username'] ?? null);
+        $password = Strings::trimOrNull($record['password'] ?? null);
 
         if ($path === null || $username === null || $password === null) {
             return null;
@@ -172,7 +173,7 @@ class ApplicationSettingsService
         }
 
         $setting = AppSetting::query()->firstOrNew(['key' => self::SETTING_NETWORK_STORAGE]);
-        $normalizedPassword = $this->nullableString($password);
+        $normalizedPassword = Strings::trimOrNull($password);
 
         if ($setting->exists && $this->requiresDirectNetworkStorageRewrite($setting)) {
             $this->rewriteLegacyNetworkStorageSetting(
@@ -195,8 +196,8 @@ class ApplicationSettingsService
         }
 
         $setting->network_storage_enabled = $enabled;
-        $setting->network_storage_path = $this->nullableString($path);
-        $setting->network_storage_username = $this->nullableString($username);
+        $setting->network_storage_path = Strings::trimOrNull($path);
+        $setting->network_storage_username = Strings::trimOrNull($username);
 
         if ($normalizedPassword !== null) {
             $setting->network_storage_password = $normalizedPassword;
@@ -304,7 +305,7 @@ class ApplicationSettingsService
      */
     public function parseNetworkStoragePath(?string $path): ?array
     {
-        $normalizedPath = $this->nullableString($path);
+        $normalizedPath = Strings::trimOrNull($path);
 
         if ($normalizedPath === null || preg_match('/[\x00-\x1F\x7F?#]/', $normalizedPath) === 1) {
             return null;
@@ -385,8 +386,8 @@ class ApplicationSettingsService
 
             return $this->loadedNetworkStorage = [
                 'enabled' => (bool) ($setting?->getRawOriginal('network_storage_enabled') ?? false),
-                'path' => $this->nullableString($setting?->getRawOriginal('network_storage_path')),
-                'username' => $this->nullableString($setting?->getRawOriginal('network_storage_username')),
+                'path' => Strings::trimOrNull($setting?->getRawOriginal('network_storage_path')),
+                'username' => Strings::trimOrNull($setting?->getRawOriginal('network_storage_username')),
                 'password' => $this->resolveStoredNetworkStoragePassword($setting),
             ];
         } catch (Throwable) {
@@ -399,20 +400,9 @@ class ApplicationSettingsService
         }
     }
 
-    private function nullableString(mixed $value): ?string
-    {
-        if (! is_string($value)) {
-            return null;
-        }
-
-        $trimmed = trim($value);
-
-        return $trimmed === '' ? null : $trimmed;
-    }
-
     private function requiresDirectNetworkStorageRewrite(AppSetting $setting): bool
     {
-        $rawPassword = $this->nullableString($setting->getRawOriginal('network_storage_password'));
+        $rawPassword = Strings::trimOrNull($setting->getRawOriginal('network_storage_password'));
 
         if ($rawPassword === null) {
             return false;
@@ -450,8 +440,8 @@ class ApplicationSettingsService
             ->where('id', $setting->getKey())
             ->update([
                 'network_storage_enabled' => $enabled,
-                'network_storage_path' => $this->nullableString($path),
-                'network_storage_username' => $this->nullableString($username),
+                'network_storage_path' => Strings::trimOrNull($path),
+                'network_storage_username' => Strings::trimOrNull($username),
                 'network_storage_password' => $passwordToStore,
                 'updated_at' => now(),
             ]);
@@ -465,14 +455,14 @@ class ApplicationSettingsService
             return null;
         }
 
-        $rawPassword = $this->nullableString($setting->getRawOriginal('network_storage_password'));
+        $rawPassword = Strings::trimOrNull($setting->getRawOriginal('network_storage_password'));
 
         if ($rawPassword === null) {
             return null;
         }
 
         try {
-            return $this->nullableString(Crypt::decryptString($rawPassword));
+            return Strings::trimOrNull(Crypt::decryptString($rawPassword));
         } catch (Throwable) {
             return $this->looksLikeEncryptedPayload($rawPassword)
                 ? null

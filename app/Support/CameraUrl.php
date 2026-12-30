@@ -61,4 +61,50 @@ class CameraUrl
     {
         return preg_replace('#\A([a-z][a-z0-9+.-]*://)[^/\s?\#]*@#i', '$1', $url) ?? $url;
     }
+
+    /**
+     * @param  array<string, string|null>  $profile
+     */
+    public static function profileRtspPath(array $profile): ?string
+    {
+        $savedPath = Strings::trimOrNull($profile['path'] ?? null);
+
+        if ($savedPath !== null) {
+            return $savedPath;
+        }
+
+        $uri = Strings::trimOrNull($profile['uri'] ?? null);
+
+        if ($uri === null) {
+            return null;
+        }
+
+        $parts = parse_url($uri);
+
+        if (! is_array($parts)) {
+            return null;
+        }
+
+        $path = (string) ($parts['path'] ?? '');
+        $query = isset($parts['query']) ? '?'.$parts['query'] : '';
+
+        return $path !== '' || $query !== '' ? $path.$query : null;
+    }
+
+    public static function withRtspCredentials(string $uri, ?string $username, ?string $password): string
+    {
+        $parts = self::assertScheme($uri, ['rtsp', 'rtsps']);
+
+        if (isset($parts['user']) || $username === null || $username === '' || $password === null || $password === '') {
+            return $uri;
+        }
+
+        $authority = rawurlencode($username).':'.rawurlencode($password).'@'.$parts['host'];
+
+        if (isset($parts['port'])) {
+            $authority .= ':'.$parts['port'];
+        }
+
+        return ($parts['scheme'] ?? 'rtsp').'://'.$authority.($parts['path'] ?? '').(isset($parts['query']) ? '?'.$parts['query'] : '');
+    }
 }
